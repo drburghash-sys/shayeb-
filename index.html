@@ -875,8 +875,8 @@ function gameHTML(){
  const guestPlayers=s.players.filter(p=>p.id!==myId());
  const seatLayouts={1:['top'],2:['left','right'],3:['top','left','right']};
  const positions=seatLayouts[guestPlayers.length]||['top','left','right'];
- const statsTitle=p=>p.name+' — '+p.hand.length+' ورقة، '+livePoints(s,p)+' نقاط الجولة الحالية، '+p.score+' مجموع الجولات المنتهية';
- const seatStats=p=>`<strong class="seat-stat">${p.hand.length} ورق</strong><span class="seat-stat seat-points">${livePoints(s,p)} ن</span><span class="seat-stat seat-total">${p.score} م</span>`;
+ const statsTitle=p=>p.name+' — '+p.hand.length+' ورقة، '+(p.id===myId()?livePoints(s,p)+' نقاط الجولة الحالية، ':'')+p.score+' مجموع الجولات المنتهية';
+ const seatStats=p=>`<strong class="seat-stat">${p.hand.length} أوراق</strong><span class="seat-stat seat-total">المجموع ${p.score}</span>`;
  const guests=guestPlayers.map((p,idx)=>`<div data-player-id="${escapeHTML(p.id)}" class="play-seat ${positions[idx]||'top'} ${p.id===current.id?'active':''}" title="${escapeHTML(statsTitle(p))}" aria-label="${escapeHTML(statsTitle(p))}">${seatStats(p)}<span class="seat-name">${escapeHTML(p.name)}</span></div>`).join('');
  const cards=`<div class="hand" style="--hand-n:${Math.max(hands.length,1)}">${hands.map((c,i)=>`<button type="button" class="hand-card ${model.selected?.kind==='hand'&&model.selected.card===c?'sel':''} ${model.hint&&validPlays(s,myId()).some(x=>x.card===c)?'hint':''}" style="--hand-frac:${hands.length===1?0.5:(i/(hands.length-1)).toFixed(4)};--hand-tilt:${(hands.length===1?0:(i/(hands.length-1)-.5)*8).toFixed(2)}deg;--hand-z:${i+1}" data-action="hand" data-card="${c}" ${!turn||!drawn||s.phase!=='playing'?'disabled':''} title="${pretty(c)}">${cardHTML(c)}</button>`).join('')}</div>`;
  const board=[0,1,2,3,'deck',4,5,6,7].map(i=>i==='deck'?`<div class="center-deck"><button type="button" class="deck-btn" data-action="draw" ${!turn||drawn||s.phase!=='playing'?'disabled':''} title="اسحب ورقة من الوسط"><div class="card back"></div><span class="deck-n">${s.stock.length}</span></button><small>${awaiting?'اضغط للسحب':'السحب'}</small></div>`:pileHTML(s.piles[i],i)).join('');
@@ -888,7 +888,7 @@ function gameHTML(){
     ${model.mode==='solo'?`<div class="game-menu-field"><span>ذكاء الكمبيوتر</span>${botLevelOptions()}</div><div class="game-menu-field"><span>سرعة الكمبيوتر</span>${botSpeedOptions()}</div><button type="button" class="game-menu-choice" data-action="rename-bots" ${!turn||botBusy||model.actionBusy?'disabled':''}>✎ تغيير أسماء الكمبيوتر</button>`:''}
     <button type="button" class="game-menu-choice" data-action="toggle-sound" aria-pressed="${model.soundOn}">${model.soundOn?'🔊 الصوت: مفعّل':'🔇 الصوت: صامت'}</button>
     ${model.mode==='solo'?`<button type="button" class="game-menu-choice" data-action="undo" ${!canUndo()?'disabled':''}>↶ تراجع عن آخر نقلة</button>`:''}
-    <div class="game-menu-field">ورق: العدد المتبقي · ن: نقاط الأوراق الآن · م: مجموع الجولات المنتهية</div><div class="game-menu-field">اضغط مطولًا لتكبير الورقة. يمكنك السحب إلى خانة مضيئة أو الضغط على الورقة ثم الخانة.</div>
+    <div class="game-menu-field">ورق: العدد المتبقي · ن: نقاط أوراقك فقط، وتظهر نقاط الجميع عند نهاية الجولة · م: مجموع الجولات المنتهية</div><div class="game-menu-field">اضغط مطولًا لتكبير الورقة. يمكنك السحب إلى خانة مضيئة أو الضغط على الورقة ثم الخانة.</div>
     <button type="button" class="game-menu-choice" data-action="hint" ${!turn||!drawn?'disabled':''}>💡 تلميح للحركة</button>
     <button type="button" class="game-menu-choice" data-action="rules">؟ قواعد اللعبة</button>
     <button type="button" class="game-menu-choice" data-action="restart">↻ بدء مباراة جديدة</button>
@@ -901,7 +901,7 @@ function gameHTML(){
     <div class="play-seats">${guests}</div>
     <div class="play-board board">${board}</div>
   </div>
-  <div class="play-bottom"><div class="hand-header"><strong class="own-stats" title="${escapeHTML(statsTitle(mine||current))}">${model.mode==='local'?escapeHTML(current.name):'أوراقك'} ${hands.length} · ${livePoints(s,mine||current)} ن · <span class="seat-total">${(mine||current).score} م</span></strong><span class="hint-text" aria-live="polite">${bottomInstruction}</span></div><div class="play-hand-line">${cards}<div class="play-hand-actions">${end}</div></div></div>
+  <div class="play-bottom"><div class="hand-header"><strong class="own-stats" title="${mine?escapeHTML(statsTitle(mine)):''}">${model.mode==='local'?escapeHTML(current.name):'أوراقك'} ${hands.length} · ${mine?livePoints(s,mine):"—"} ن · <span class="seat-total">${(mine||current).score} م</span></strong><span class="hint-text" aria-live="polite">${bottomInstruction}</span></div><div class="play-hand-line">${cards}<div class="play-hand-actions">${end}</div></div></div>
   ${gameMenu}
   ${winner}
  </div>`;
