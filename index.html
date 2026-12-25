@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <meta name="theme-color" content="#0c4038" />
-<title>الشايب بالركن | نسخة الجولات المحددة 2.2</title>
+<title>الشايب بالركن | نسخة الجولات المحددة 2.3</title>
 <style>
 
 :root{--bg:#071e1b;--felt:#0f5143;--felt2:#0a3d35;--cream:#f8f3e7;--gold:#e9c16c;--muted:#b4d5ca;--line:#ffffff24;--red:#c73d49;--dark:#19232a}
@@ -560,12 +560,16 @@ html.game-screen .bot-name-modal{width:min(360px,100%);max-height:90dvh;overflow
 </head>
 <body>
 <div id="app"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"></script>
 <script type="module">
 
-// For a deployed shared game, replace null with Firebase's web config object.
-// This configuration is public by design. Security is defined in Realtime Database Rules.
-const SHARED_FIREBASE_CONFIG = null;
-const FIREBASE_CDN = '13.3.0';
+// Online rooms sync through a public MQTT broker (the same method as the Khazablan game).
+// No account or setup is needed: the room host holds the game state and broadcasts it to all players.
+const MQTT_BROKERS = ['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt'];
+const MQTT_PREFIX = 'shayeb-corners/v1/rooms/';
+const MQTT_GONE = 'shayeb-corners/v1/gone';
+const UID_KEY = 'shayeb_uid_v1';
+function myUid(){let u=localStorage.getItem(UID_KEY);if(!u){u='p-'+Math.random().toString(36).slice(2,10)+Date.now().toString(36);localStorage.setItem(UID_KEY,u);}return u;}
 const $ = s => document.querySelector(s);
 const appRoot = $('#app');
 const SIDES = [1,3,4,6], CORNERS=[0,2,5,7];
@@ -847,7 +851,7 @@ function botNameFields(names){return '<div class="bot-name-fields">'+names.map((
 function botNamesDialog(){const bots=model.game.players.filter(p=>p.id.startsWith('bot'));return '<div class="overlay bot-name-overlay"><div class="modal bot-name-modal" role="dialog" aria-modal="true" aria-label="تعديل أسماء الكمبيوتر"><h2>تعديل أسماء المنافسين</h2>'+botNameFields(bots.map(p=>p.name))+'<div class="panel-actions">'+button('حفظ الأسماء','save-bot-names','primary')+button('إلغاء','close-dialog')+'</div></div></div>';}
 function soloForm(){return `<div class="panel"><h2>♟ العب ضد الكمبيوتر</h2><p>أنت تلعب أولًا. يبدأ كل دور بسحب ورقة، ثم يمكنك إنزال أي عدد من الأوراق المناسبة.</p><div class="field"><label for="playerName">اسمك</label><input id="playerName" maxlength="24" placeholder="اللاعب الأول" value="${escapeHTML(model.name)}"></div><div class="field"><label>عدد المنافسين</label><div class="options">${[1,2,3].map(n=>`<button class="pill ${model.bots===n?'active':''}" data-action="choose-bots" data-n="${n}">${n} ${n===1?'كمبيوتر':'كمبيوتر'}</button>`).join('')}</div></div><div class="field"><label>أسماء المنافسين (اختياري)</label>${botNameFields(model.botNames.slice(0,model.bots))}</div>${roundSettingsHTML()}<div class="field"><label>ذكاء الكمبيوتر</label>${botLevelOptions()}<p class="helper">سهل: قرارات بسيطة · متوسط: ترتيب الأولويات · محترف: يبحث عن أفضل تسلسل متاح دون رؤية أوراقك.</p></div><div class="field"><label>التحكم في سرعة لعب الكمبيوتر</label>${botSpeedOptions()}<p class="helper">تتحرك الورقة أمامك وتُضاء الخانة التي وصلَت إليها؛ الوضع البطيء محدد افتراضيًا.</p></div><div class="panel-actions">${button('ابدأ اللعب','start-solo','primary')}${button('رجوع','home')}</div></div>`;}
 function localForm(){return `<div class="panel"><h2>♣ جماعي على جهاز واحد</h2><p>بعد انتهاء كل دور ستُحجب الأوراق تلقائيًا لتسليم الجهاز للاعب التالي.</p><div class="field"><label>عدد اللاعبين</label><div class="options">${[2,3,4].map(n=>`<button class="pill ${model.localPlayers===n?'active':''}" data-action="choose-local" data-n="${n}">${n} لاعبين</button>`).join('')}</div></div>${roundSettingsHTML()}${Array.from({length:model.localPlayers},(_,i)=>`<div class="field"><label>اسم اللاعب ${i+1}</label><input id="localName${i}" maxlength="24" value="${i===0?escapeHTML(model.name):'اللاعب '+(i+1)}"></div>`).join('')}<div class="panel-actions">${button('ابدأ اللعب','start-local','primary')}${button('رجوع','home')}</div></div>`;}
-function onlineForm(){const urlCode=new URLSearchParams(location.search).get('room')||'';return `<div class="panel"><h2>🌐 غرفة لعب متزامنة</h2><p>لعب مباشر بين ٢–٤ لاعبين، كل لاعب من هاتفه. تُحدّث الطاولة تلقائيًا عند أي حركة.</p>${cloud?'<div class="message success">● خدمة المزامنة متصلة</div>':`<div class="message">تحتاج إعداد Firebase مرة واحدة لتفعيل الغرف عبر الإنترنت. ${button('إعداد الخدمة','settings','sm')}</div>`}<div class="field"><label for="playerName">اسم اللاعب</label><input id="playerName" maxlength="24" placeholder="اسمك" value="${escapeHTML(model.name)}"></div>${roundSettingsHTML()}<div class="panel-actions">${button('إنشاء غرفة جديدة','create-room','primary',!cloud)} </div><div style="margin:18px 0;border-top:1px solid #ffffff36"></div><div class="field"><label for="joinCode">رمز غرفة أحد الأصدقاء</label><input id="joinCode" dir="ltr" style="text-align:center;letter-spacing:3px;text-transform:uppercase" maxlength="10" placeholder="مثال: Q7X2P9M4" value="${escapeHTML(urlCode)}"></div><div class="panel-actions">${button('انضم إلى الغرفة','join-room','good',!cloud)}${button('رجوع','home')}</div><p class="helper">تحتاج كل الأجهزة إلى فتح رابط اللعبة نفسه. رمز الغرفة يدخله المشاركون عند الانضمام.</p></div>`;}
+function onlineForm(){const urlCode=new URLSearchParams(location.search).get('room')||'';return `<div class="panel"><h2>🌐 غرفة لعب متزامنة</h2><p>لعب مباشر بين ٢–٤ لاعبين، كل لاعب من هاتفه. تُحدّث الطاولة تلقائيًا عند أي حركة.</p>${cloud?'<div class="message success">● خدمة المزامنة متصلة</div>':`<div class="message">جارِ الاتصال بخدمة المزامنة... لحظة واحدة وستُفعَّل الأزرار.</div>`}<div class="field"><label for="playerName">اسم اللاعب</label><input id="playerName" maxlength="24" placeholder="اسمك" value="${escapeHTML(model.name)}"></div>${roundSettingsHTML()}<div class="panel-actions">${button('إنشاء غرفة جديدة','create-room','primary',!cloud)} </div><div style="margin:18px 0;border-top:1px solid #ffffff36"></div><div class="field"><label for="joinCode">رمز غرفة أحد الأصدقاء</label><input id="joinCode" dir="ltr" style="text-align:center;letter-spacing:3px;text-transform:uppercase" maxlength="10" placeholder="مثال: Q7X2P9M4" value="${escapeHTML(urlCode)}"></div><div class="panel-actions">${button('انضم إلى الغرفة','join-room','good',!cloud)}${button('رجوع','home')}</div><p class="helper">تحتاج كل الأجهزة إلى فتح رابط اللعبة نفسه. رمز الغرفة يدخله المشاركون عند الانضمام.</p></div>`;}
 function roomHTML(){const s=model.game;if(!s)return '<div class="panel">جارِ الاتصال بالغرفة...</div>';if(['playing','finished','matchFinished'].includes(s.phase)){model.screen='game';return gameHTML();}const host=s.host===model.uid;return `<div class="panel"><h2>غرفة الانتظار</h2><p class="muted">أرسل رمز الغرفة لأصدقائك. تبدأ المباراة بعد دخول لاعبين على الأقل.</p><div class="room-code">${escapeHTML(model.roomCode)}</div><div class="panel-actions" style="justify-content:center">${button('نسخ الرمز','copy-code','sm')}${button('مشاركة الدعوة','share-room','sm')}</div><h3>اللاعبون (${s.players.length}/٤) · ${safeRounds(s.maxRounds)} جولات</h3><div class="players-list">${s.players.map(p=>`<div class="player-chip ${p.id===model.uid?'mine':''}"><span>♟</span><span class="player-name">${escapeHTML(p.name)}</span>${p.id===s.host?'👑':''}</div>`).join('')}</div>${host?`<p class="wait">${s.players.length<2?'بانتظار دخول لاعب آخر...':'الجميع جاهز. ابدأ عندما تريد.'}</p><div class="panel-actions">${button('ابدأ المباراة','start-room','primary',s.players.length<2)}${button('مغادرة الغرفة','leave-room','warn')}</div>`:`<p class="wait">بانتظار قائد الغرفة لبدء اللعب...</p><div class="panel-actions">${button('مغادرة الغرفة','leave-room','warn')}</div>`}</div>`;}
 function pilePreview(pile){if(!pile.length)return[];if(pile.length===1)return[{card:pile[0],note:'الورقة'}];return[{card:pile[0],note:'الأولى'},{card:pile[pile.length-1],note:'الأخيرة'}];}
 // On the small landscape board, show a readable index PLUS the authentic card art.
@@ -909,22 +913,132 @@ function gameHTML(){
 
 function coverHTML(){if(!model.cover||model.game?.phase!=='playing')return '';return `<div class="cover"><div class="cover-inner"><div style="font-size:70px">🂠</div><h2>الجهاز عند ${escapeHTML(nextPlayer(model.game).name)}</h2><p style="line-height:1.9">سلّم الجهاز للاعب التالي، ثم اضغط الزر لكشف أوراقه. لا تُرِ الآخرين أوراقك.</p>${button('أنا جاهز — اكشف أوراقي','uncover','primary')}</div></div>`;}
 function rulesHTML(){return `<div class="overlay"><div class="modal rules"><h2>قواعد الشايب بالركن</h2><ol><li>تُستخدم <b>٥٢ ورقة</b> دون جوكر، ويوزع <b>٧ أوراق</b> على كل لاعب، وتوضع ٤ أوراق على الجهات الأربع.</li><li>قبل أن تبدأ حركات دورك، <b>اسحب ورقة واحدة</b> من الرزمة ما دامت موجودة.</li><li>رتّب الورق <b>تنازليًا مع تغيير اللون</b>: مثال: ٩ أحمر ثم ٨ أسود ثم ٧ أحمر.</li><li>الأركان الأربعة لا تبدأ إلا بورقة <b>الشايب K</b>، ثم تُستكمل بالطريقة نفسها.</li><li>إذا أصبح أحد المواضع الجانبية فارغًا، يمكنك وضع أي ورقة فيه.</li><li>يجوز نقل <b>مجموعة أوراق كاملة</b> إلى مجموعة أخرى بشرط أن تناسب الورقة الموجودة أسفل المجموعة المنقولة أعلى المجموعة المستقبِلة.</li><li>يمكنك لعب عدة حركات، ثم إنهاء دورك. <b>أول لاعب يتخلص من أوراقه يفوز.</b></li><li>يُحسب على باقي اللاعبين <b>١٠ نقاط لكل شايب</b> ونقطة لكل ورقة أخرى؛ الأقل أفضل.</li></ol><p class="helper">هناك نسخ شعبية تختلف في وقت السحب وحساب النقاط؛ اعتمدنا القواعد الشائعة. عندما تنفد الرزمة ويتعذر على الجميع اللعب تفوز أقل يد من حيث النقاط.</p>${button('فهمت','close-dialog','primary')}</div></div>`;}
-function settingsHTML(){let stored=localStorage.getItem('shayeb_firebase_config')||'';const input=stored|| (SHARED_FIREBASE_CONFIG?JSON.stringify(SHARED_FIREBASE_CONFIG,null,2):'');return `<div class="overlay"><div class="modal"><h2>⚙ إعداد المزامنة</h2><p>تعمل اللعبة الفردية والجماعية على جهاز واحد بلا إعداد. للمزامنة الحقيقية بين أجهزة مختلفة، أنشئ مشروع Firebase، وفعّل <b>Realtime Database</b> و<b>Anonymous Authentication</b>، ثم الصق إعداد تطبيق الويب.</p><div class="field"><label for="firebaseConfig">Firebase Web Config بصيغة JSON</label><textarea id="firebaseConfig" dir="ltr" spellcheck="false" placeholder='{"apiKey":"...","authDomain":"...","databaseURL":"...","projectId":"...","appId":"..."}'>${escapeHTML(input)}</textarea></div><div class="panel-actions">${button('حفظ واتصال','save-config','primary')}${button('القواعد','rules','sm')}${model.screen==='game'?button('إعادة الجولة','restart','sm'):''}${button('إغلاق','close-dialog')}</div><p class="tiny">لتمكين الأصدقاء دون إدخال الإعداد على كل جهاز، ضمّن الإعداد العام في المتغير SHARED_FIREBASE_CONFIG داخل ملف HTML قبل نشره. يجب ضبط قواعد قاعدة البيانات كما في ملف database.rules.json المرفق. هذا إصدار تجريبي وليس مخصصًا لمباريات تنافسية مؤمّنة.</p>${model.notice?`<div class="message error">${escapeHTML(model.notice)}</div>`:''}</div></div>`;}
+function settingsHTML(){return `<div class="overlay"><div class="modal"><h2>⚙ المزامنة</h2><p>المزامنة بين الأجهزة تعمل تلقائيًا عبر الإنترنت ولا تحتاج أي إعداد: أنشئ غرفة من جهازك وأرسل رمزها لأصدقائك لينضموا من أجهزتهم. ابقِ صفحة قائد الغرفة مفتوحة أثناء اللعب، فجهازه يحتفظ بحالة المباراة ويبثها للجميع.</p><div class="message ${cloud?'success':''}">${cloud?'● خدمة المزامنة متصلة':'جارِ الاتصال بخدمة المزامنة...'}</div><div class="panel-actions">${button('القواعد','rules','sm')}${model.screen==='game'?button('إعادة الجولة','restart','sm'):''}${button('إغلاق','close-dialog')}</div>${model.notice?`<div class="message error">${escapeHTML(model.notice)}</div>`:''}</div></div>`;}
 function render(){document.documentElement.classList.toggle('table-xl',model.tableView==='xl');document.documentElement.classList.toggle('game-screen',model.screen==='game');let body;if(model.screen==='home')body=homeHTML();else if(model.screen==='solo-form')body=soloForm();else if(model.screen==='local-form')body=localForm();else if(model.screen==='online-form')body=onlineForm();else if(model.screen==='room')body=roomHTML();else body=gameHTML();appRoot.innerHTML=(model.screen==='game'?'':header())+body+((model.dialog==='rules')?rulesHTML():(model.dialog==='settings')?settingsHTML():(model.dialog==='bot-names')?botNamesDialog():'')+pileInspectorHTML()+coverHTML();}
 function startLocal(mode){model.undoStack=[];model.actionBusy=false;model.gameMenuOpen=false;model.inspectPile=null;cancelBotTurn();const humanName=($('#playerName')?.value||model.name||'أنت').trim().slice(0,24);model.name=humanName;localStorage.setItem('shayeb-name',humanName);let players=[];if(mode==='solo'){model.botNames=model.botNames.map((name,i)=>cleanBotName($('#botName'+i)?.value??name,i));saveBotNames();players=[{id:'human',name:humanName},...Array.from({length:model.bots},(_,i)=>({id:'bot'+(i+1),name:cleanBotName(model.botNames[i],i)}))];}else{players=Array.from({length:model.localPlayers},(_,i)=>({id:'local'+i,name:($('#localName'+i)?.value||'اللاعب '+(i+1)).trim().slice(0,24)}));}model.mode=mode;model.screen='game';model.game=dealRound(baseGame(players,players[0].id));model.cover=false;resetSelection();saveLocal();render();scheduleBots();}
 function roomID(){const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';const bytes=new Uint8Array(8);crypto.getRandomValues(bytes);return Array.from(bytes,b=>alphabet[b%alphabet.length]).join('');}
-async function connectFirebase(cfg){if(!cfg?.apiKey||!cfg.databaseURL||!cfg.projectId||!cfg.appId)throw Error('أكمل حقول apiKey و databaseURL و projectId و appId');const ver=FIREBASE_CDN;const [fb,auth,db]=await Promise.all([import(`https://www.gstatic.com/firebasejs/${ver}/firebase-app.js`),import(`https://www.gstatic.com/firebasejs/${ver}/firebase-auth.js`),import(`https://www.gstatic.com/firebasejs/${ver}/firebase-database.js`)]);const appName='shayeb-'+cfg.projectId+'-'+cfg.appId.replace(/[^a-zA-Z0-9]/g,'').slice(-12);const obj=fb.getApps().find(x=>x.name===appName)||fb.initializeApp(cfg,appName);const a=auth.getAuth(obj);if(typeof a.authStateReady==='function')await a.authStateReady();const user=(a.currentUser|| (await auth.signInAnonymously(a)).user);cloud={db:db.getDatabase(obj),api:db,auth:a};model.uid=user.uid;model.connected=true;return cloud;}
-function currentConfig(){try{return SHARED_FIREBASE_CONFIG||JSON.parse(localStorage.getItem('shayeb_firebase_config')||'null');}catch{return null;}}
-async function connectIfReady(){const c=currentConfig();if(!c)return;try{await connectFirebase(c);render();}catch(e){model.notice='تعذر الاتصال: '+e.message;render();}}
-function subscribeRoom(code){if(unsubscribe)unsubscribe();model.roomCode=code;model.mode='online';model.screen='room';const loc=cloud.api.ref(cloud.db,'rooms/'+code);unsubscribe=cloud.api.onValue(loc,snapshot=>{if(!snapshot.exists()){model.game=null;model.screen='online-form';notify('الغرفة غير موجودة أو أُغلقت');return render();}model.game=hydrateGame(snapshot.val());model.screen=model.game.phase==='lobby'?'room':'game';if(!model.game.players.some(p=>p.id===model.uid))model.screen='online-form';resetSelection();render();},e=>{model.notice=e.message;notify('انقطع الاتصال بالغرفة: '+e.message);});render();}
-async function createRoom(){if(!cloud)return notify('أعدّ المزامنة أولًا');const name=($('#playerName')?.value||'لاعب').trim().slice(0,24)||'لاعب';model.name=name;localStorage.setItem('shayeb-name',name);let code=roomID();try{const loc=cloud.api.ref(cloud.db,'rooms/'+code);const res=await cloud.api.runTransaction(loc,old=>old===null?baseGame([{id:model.uid,name}],model.uid):undefined,{applyLocally:false});if(!res.committed)return notify('تعذر إنشاء الغرفة. حاول ثانية.');subscribeRoom(code);notify('تم إنشاء الغرفة');}catch(e){notify('فشل إنشاء الغرفة: '+e.message);}}
-async function joinRoom(){if(!cloud)return notify('أعدّ المزامنة أولًا');const code=($('#joinCode')?.value||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'');if(code.length!==8)return notify('رمز الغرفة يتكوّن من ٨ أحرف أو أرقام');const name=($('#playerName')?.value||'لاعب').trim().slice(0,24)||'لاعب';model.name=name;localStorage.setItem('shayeb-name',name);let issue='';try{const loc=cloud.api.ref(cloud.db,'rooms/'+code);const res=await cloud.api.runTransaction(loc,current=>{if(!current){issue='الغرفة غير موجودة';return;}if(current.players.some(p=>p.id===model.uid))return current;if(current.phase!=='lobby'){issue='المباراة بدأت، لا يمكن الانضمام الآن';return;}if(current.players.length>=4){issue='الغرفة ممتلئة';return;}const next=hydrateGame(current);next.players.push({id:model.uid,name,hand:[],score:0});next.members[model.uid]=true;next.version++;return next;},{applyLocally:false});if(!res.committed)return notify(issue||'تعذر الانضمام');subscribeRoom(code);}catch(e){notify('فشل الانضمام: '+e.message);}}
-async function changeOnline(update,label){if(!cloud||!model.roomCode)return;let error='';try{const loc=cloud.api.ref(cloud.db,'rooms/'+model.roomCode);const r=await cloud.api.runTransaction(loc,old=>{if(!old){error='الغرفة غير موجودة';return;}const result=update(hydrateGame(old));if(!result||result.error){error=result?.error||'إجراء غير صالح';return;}return result.game;},{applyLocally:false});if(!r.committed)notify(error||'لم تُحفظ الحركة؛ ربما تغيّر الدور');else resetSelection();}catch(e){notify('تعذّر تحديث الغرفة: '+e.message);}}
-async function onlineAction(action){if(model.busy)return;model.busy=true;try{await changeOnline(g=>{if(!g.players.some(p=>p.id===model.uid))return {error:'أنت لست في هذه الغرفة'};return applyAction(g,action,model.uid);});}finally{model.busy=false;}}
-async function startRoom(){await changeOnline(g=>{if(g.host!==model.uid)return{error:'بداية اللعبة لقائد الغرفة فقط'};if(g.phase!=='lobby'||g.players.length<2)return{error:'يلزم لاعبان للبدء'};return {game:dealRound(copyObj(g))};});}
-async function restart(){model.undoStack=[];model.actionBusy=false;cancelBotTurn();if(model.mode==='online'){await changeOnline(g=>{if(g.host!==model.uid)return{error:'هذا الإجراء لقائد الغرفة فقط'};if(!['finished','matchFinished'].includes(g.phase))return{error:'الجولة لم تنتهِ'};if(g.phase==='finished')return{game:dealRound(copyObj(g))};const next=baseGame(g.players.map(p=>({id:p.id,name:p.name})),g.host);next.maxRounds=safeRounds(g.maxRounds);return{game:dealRound(next)};});}else{const g=model.game;const next=(g.phase==='finished'&&g.round<g.maxRounds)?copyObj(g):baseGame(g.players.map(p=>({id:p.id,name:p.name})),g.host);next.maxRounds=safeRounds(g.maxRounds);model.game=dealRound(next);model.cover=false;resetSelection();saveLocal();render();scheduleBots();}}
-async function leaveRoom(){if(!cloud||!model.roomCode)return goHome();const code=model.roomCode;try{if(model.game?.phase==='lobby')await changeOnline(g=>{const next=copyObj(g);next.players=next.players.filter(p=>p.id!==model.uid);delete next.members[model.uid];if(!next.players.length)return{game:null};if(next.host===model.uid)next.host=next.players[0].id;next.version++;return{game:next};});}catch{}goHome();}
-function goHome(){model.undoStack=[];model.actionBusy=false;model.gameMenuOpen=false;model.inspectPile=null;cancelBotTurn();if(unsubscribe){unsubscribe();unsubscribe=null;}model.mode='home';model.screen='home';model.game=null;model.roomCode='';model.cover=false;resetSelection();render();}
+let mq=null,mqHost=false,joinWait=null,joiningRoom=false;
+const topicState=code=>MQTT_PREFIX+code+'/state';
+const topicReq=code=>MQTT_PREFIX+code+'/req';
+const topicResp=(code,uid)=>MQTT_PREFIX+code+'/resp/'+uid;
+let brokerIdx=0;
+function connectSync(forceIdx){return new Promise((resolve,reject)=>{
+ if(mq&&model.connected&&forceIdx===undefined)return resolve(cloud);
+ if(typeof mqtt==='undefined')return reject(Error('لم تُحمّل مكتبة المزامنة'));
+ model.uid=myUid();
+ const order=MQTT_BROKERS.map((_,k)=>((forceIdx??brokerIdx)+k)%MQTT_BROKERS.length);
+ let n=0;
+ const attempt=()=>{
+  const idx=order[n];
+  const c=mqtt.connect(MQTT_BROKERS[idx],{clientId:'shayeb-'+model.uid+'-'+Math.random().toString(36).slice(2,7),clean:true,connectTimeout:15000,reconnectPeriod:2500,will:{topic:MQTT_GONE,payload:JSON.stringify({uid:model.uid}),qos:0}});
+  let settled=false;
+  c.on('connect',()=>{mq=c;brokerIdx=idx;cloud={mqtt:true};model.connected=true;settled=true;wireMqtt();resolve(cloud);});
+  c.on('error',err=>{try{c.end(true);}catch{}if(!settled){n++;if(n<order.length)attempt();else reject(err);}});
+ };
+ attempt();
+});}
+async function reconnectBroker(){const next=(brokerIdx+1)%MQTT_BROKERS.length;try{mq?.end(true);}catch{}mq=null;cloud=null;model.connected=false;await connectSync(next);}
+async function connectIfReady(){try{await connectSync();render();}catch(e){model.notice='تعذر الاتصال بخدمة المزامنة: '+e.message;render();}}
+function wireMqtt(){mq.on('message',(topic,payload)=>{const text=payload.toString();if(topic===MQTT_GONE){try{onPeerGone(JSON.parse(text).uid);}catch{}return;}if(!model.roomCode)return;if(topic===topicState(model.roomCode))onRoomState(text);else if(topic===topicResp(model.roomCode,model.uid)){try{const m=JSON.parse(text);if(m.error){joiningRoom=false;notify(m.error);}}catch{}}else if(topic===topicReq(model.roomCode)&&mqHost){try{const m=JSON.parse(text);hostApply(m.op,m.uid);}catch{}}});}
+function onRoomState(text){
+ if(joinWait){const jw=joinWait;joinWait=null;clearTimeout(jw.timer);if(!text)jw.fail();else{try{jw.ok(JSON.parse(text));}catch{jw.fail();}}}
+ if(!text){if(model.mode==='online'&&(model.screen==='room'||model.screen==='game')){model.game=null;model.screen='online-form';notify('الغرفة غير موجودة أو أُغلقت');render();}return;}
+ let raw;try{raw=JSON.parse(text);}catch{return;}
+ model.game=hydrateGame(raw);
+ if(model.game.host===model.uid&&!mqHost)becomeHost();
+ model.screen=model.game.phase==='lobby'?'room':'game';
+ if(model.game.players.some(p=>p.id===model.uid))joiningRoom=false;
+ else if(!joiningRoom)model.screen='online-form';
+ resetSelection();render();
+}
+function becomeHost(){mqHost=true;if(mq&&model.roomCode)mq.subscribe(topicReq(model.roomCode),{qos:1});}
+function onPeerGone(uid){
+ if(!uid||uid===model.uid||!model.game||model.game.host!==uid)return;
+ const next=model.game.players.find(p=>p.id!==uid);
+ if(!next||next.id!==model.uid)return;
+ const g=hydrateGame(model.game);
+ if(g.phase==='lobby'){g.players=g.players.filter(p=>p.id!==uid);delete g.members[uid];}
+ g.host=model.uid;g.version++;
+ mq.publish(topicState(model.roomCode),JSON.stringify(g),{retain:true,qos:1});
+ notify('غادر قائد الغرفة؛ أصبحت أنت القائد');
+}
+function publishState(game){if(mq&&model.roomCode)mq.publish(topicState(model.roomCode),game?JSON.stringify(game):'',{retain:true,qos:1});}
+function hostReduce(g,op,uid){
+ if(!g)return {error:'الغرفة غير موجودة'};
+ if(op.kind==='join'){
+  if(g.players.some(p=>p.id===uid))return {game:g};
+  if(g.phase!=='lobby')return {error:'المباراة بدأت، لا يمكن الانضمام الآن'};
+  if(g.players.length>=4)return {error:'الغرفة ممتلئة'};
+  const next=copyObj(g);next.players.push({id:uid,name:String(op.name||'لاعب').slice(0,24),hand:[],score:0});next.members[uid]=true;next.version++;return {game:next};
+ }
+ if(op.kind==='leave'){
+  if(g.phase!=='lobby')return {game:g};
+  const next=copyObj(g);next.players=next.players.filter(p=>p.id!==uid);delete next.members[uid];
+  if(!next.players.length)return {game:null};
+  if(next.host===uid)next.host=next.players[0].id;next.version++;return {game:next};
+ }
+ if(op.kind==='start'){
+  if(g.host!==uid)return {error:'بداية اللعبة لقائد الغرفة فقط'};
+  if(g.phase!=='lobby'||g.players.length<2)return {error:'يلزم لاعبان للبدء'};
+  return {game:dealRound(copyObj(g))};
+ }
+ if(op.kind==='restart'){
+  if(g.host!==uid)return {error:'هذا الإجراء لقائد الغرفة فقط'};
+  if(!['finished','matchFinished'].includes(g.phase))return {error:'الجولة لم تنتهِ'};
+  if(g.phase==='finished')return {game:dealRound(copyObj(g))};
+  const next=baseGame(g.players.map(p=>({id:p.id,name:p.name})),g.host);next.maxRounds=safeRounds(g.maxRounds);return {game:dealRound(next)};
+ }
+ if(op.kind==='action'){
+  if(!g.players.some(p=>p.id===uid))return {error:'أنت لست في هذه الغرفة'};
+  return applyAction(g,op.action,uid);
+ }
+ return {error:'إجراء غير صالح'};
+}
+function hostApply(op,uid){
+ const res=hostReduce(model.game?hydrateGame(model.game):null,op,uid);
+ if(!res||res.error){const msg=res?.error||'إجراء غير صالح';if(uid===model.uid)notify(msg);else if(mq)mq.publish(topicResp(model.roomCode,uid),JSON.stringify({error:msg}));return;}
+ publishState(res.game);
+}
+function sendOp(op){
+ if(!mq||!model.roomCode)return;
+ if(mqHost)hostApply(op,model.uid);
+ else mq.publish(topicReq(model.roomCode),JSON.stringify({op,uid:model.uid}));
+}
+function subscribeRoom(code){
+ if(unsubscribe)unsubscribe();
+ model.roomCode=code;model.mode='online';model.screen='room';mqHost=false;
+ mq.subscribe([topicState(code),topicResp(code,model.uid),MQTT_GONE],{qos:1});
+ unsubscribe=()=>{try{mq.unsubscribe([topicState(code),topicResp(code,model.uid),topicReq(code)]);}catch{}};
+ render();
+}
+async function createRoom(){
+ if(!cloud){try{await connectSync();}catch{return notify('تعذر الاتصال بخدمة المزامنة');}}
+ const name=($('#playerName')?.value||'لاعب').trim().slice(0,24)||'لاعب';model.name=name;localStorage.setItem('shayeb-name',name);
+ const code=roomID();model.game=baseGame([{id:model.uid,name}],model.uid);
+ subscribeRoom(code);becomeHost();publishState(model.game);
+ notify('تم إنشاء الغرفة');
+}
+async function joinRoom(){
+ if(!cloud){try{await connectSync();}catch{return notify('تعذر الاتصال بخدمة المزامنة');}}
+ const code=($('#joinCode')?.value||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'');
+ if(code.length!==8)return notify('رمز الغرفة يتكوّن من ٨ أحرف أو أرقام');
+ const name=($('#playerName')?.value||'لاعب').trim().slice(0,24)||'لاعب';model.name=name;localStorage.setItem('shayeb-name',name);
+ joiningRoom=true;subscribeRoom(code);
+ let state=await new Promise(res=>{joinWait={ok:g=>res(g),fail:()=>res(null),timer:setTimeout(()=>{if(joinWait){joinWait=null;res(null);}},7000)};});
+ if(!state){try{await reconnectBroker();subscribeRoom(code);state=await new Promise(res=>{joinWait={ok:g=>res(g),fail:()=>res(null),timer:setTimeout(()=>{if(joinWait){joinWait=null;res(null);}},7000)};});}catch{}}
+ if(!state){joiningRoom=false;model.game=null;model.screen='online-form';render();return notify('الغرفة غير موجودة');}
+ if(state.players?.some(p=>p.id===model.uid)){joiningRoom=false;model.game=hydrateGame(state);model.screen='room';render();return;}
+ if(state.phase!=='lobby'){joiningRoom=false;model.screen='online-form';render();return notify('المباراة بدأت، لا يمكن الانضمام الآن');}
+ if(state.players.length>=4){joiningRoom=false;model.screen='online-form';render();return notify('الغرفة ممتلئة');}
+ mq.publish(topicReq(code),JSON.stringify({op:{kind:'join',name},uid:model.uid}));
+ setTimeout(()=>{if(joiningRoom){joiningRoom=false;notify('لم يصل تأكيد الانضمام؛ تأكد أن صفحة قائد الغرفة مفتوحة');}},7000);
+ render();
+}
+async function onlineAction(action){if(model.busy)return;model.busy=true;try{sendOp({kind:'action',action});resetSelection();}finally{model.busy=false;}}
+async function startRoom(){sendOp({kind:'start'});}
+async function restart(){model.undoStack=[];model.actionBusy=false;cancelBotTurn();if(model.mode==='online'){sendOp({kind:'restart'});}else{const g=model.game;const next=(g.phase==='finished'&&g.round<g.maxRounds)?copyObj(g):baseGame(g.players.map(p=>({id:p.id,name:p.name})),g.host);next.maxRounds=safeRounds(g.maxRounds);model.game=dealRound(next);model.cover=false;resetSelection();saveLocal();render();scheduleBots();}}
+async function leaveRoom(){if(!mq||!model.roomCode)return goHome();try{if(model.game?.phase==='lobby')sendOp({kind:'leave'});}catch{}goHome();}
+function goHome(){mqHost=false;joiningRoom=false;model.undoStack=[];model.actionBusy=false;model.gameMenuOpen=false;model.inspectPile=null;cancelBotTurn();if(unsubscribe){unsubscribe();unsubscribe=null;}model.mode='home';model.screen='home';model.game=null;model.roomCode='';model.cover=false;resetSelection();render();}
 function selectedPile(i){if(!isMyTurn()||!model.game.turnDrawn)return notify('انتظر دورك واسحب ورقة أولًا');if(model.selected?.kind==='hand'){let cmd={type:'play',card:model.selected.card,to:i};model.mode==='online'?onlineAction(cmd):performLocalAction(cmd);return;}if(model.selected?.kind==='pile'){if(model.selected.index===i){resetSelection();render();return;}const cmd={type:'move',from:model.selected.index,to:i};if(!canMove(model.game.piles,cmd.from,cmd.to))return notify('المجموعة لا تناسب هذا الموضع');model.mode==='online'?onlineAction(cmd):performLocalAction(cmd);return;}if(model.game.piles[i].length){model.selected={kind:'pile',index:i};model.hint=false;render();}else notify('اختر ورقة من يدك أو مجموعة من الطاولة أولًا');}
 function selectedCard(card){if(!isMyTurn()||!model.game.turnDrawn)return notify('اسحب أولًا');if(model.selected?.kind==='hand'&&model.selected.card===card){resetSelection();}else{model.selected={kind:'hand',card};model.hint=false;}render();}
 function makeHint(){if(!isMyTurn()||!model.game.turnDrawn)return;model.hint=true;const possibilities=validPlays(model.game,myId());if(possibilities.length){const one=possibilities[0];notify('جرّب '+pretty(one.card)+' في '+(isCorner(one.to)?'أحد الأركان':'موضع مناسب'));}else{const m=validMoves(model.game,myId());notify(m.length?'يمكنك نقل مجموعة كاملة على أخرى':'لا توجد حركات واضحة؛ يمكنك إنهاء دورك');}render();}
@@ -954,7 +1068,7 @@ appRoot.addEventListener('click',async evt=>{const b=evt.target.closest('[data-a
  else if(act==='rename-bots'){if(model.mode!=='solo'||!isMyTurn()||botBusy||model.actionBusy)return;model.gameMenuOpen=false;model.dialog='bot-names';render();}
  else if(act==='save-bot-names'){if(model.mode!=='solo'||model.dialog!=='bot-names'||!isMyTurn()||botBusy||model.actionBusy)return;const bots=model.game.players.filter(p=>p.id.startsWith('bot'));const changes=new Map(bots.map((p,i)=>[p.id,cleanBotName($('#botName'+i)?.value,i)]));function renameIn(g){g.players.forEach(p=>{if(changes.has(p.id))p.name=changes.get(p.id);});}renameIn(model.game);model.undoStack.forEach(renameIn);bots.forEach((p,i)=>model.botNames[i]=p.name);saveBotNames();saveLocal();model.dialog=null;render();notify('تم حفظ أسماء المنافسين');}
  else if(act==='close-dialog'){model.dialog=null;render();}
- else if(act==='save-config'){const raw=safeText($('#firebaseConfig')?.value);try{const cfg=JSON.parse(raw);model.notice='';await connectFirebase(cfg);localStorage.setItem('shayeb_firebase_config',JSON.stringify(cfg));model.dialog=null;notify('تم تفعيل الاتصال');render();}catch(e){model.notice='تحقق من الإعدادات: '+e.message;render();}}
+ else if(act==='save-config'){model.dialog=null;notify('المزامنة تعمل تلقائيًا دون إعداد');render();}
  else if(act==='create-room')await createRoom();
  else if(act==='join-room')await joinRoom();
  else if(act==='start-room')await startRoom();
@@ -1073,7 +1187,7 @@ appRoot.addEventListener('pointerup',e=>{
 });
 appRoot.addEventListener('pointercancel',()=>{gesture=null;dragClean();});
 
-// Only local play is available until a shared Firebase configuration is connected.
+// Online rooms sync automatically over MQTT; no configuration is needed.
 render();connectIfReady();
 
 </script>
