@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <meta name="theme-color" content="#0c4038" />
-<title>الشايب بالركن | نسخة الجولات المحددة 2.3</title>
+<title>الشايب بالركن | نسخة الجولات المحددة 2.4</title>
 <style>
 
 :root{--bg:#071e1b;--felt:#0f5143;--felt2:#0a3d35;--cream:#f8f3e7;--gold:#e9c16c;--muted:#b4d5ca;--line:#ffffff24;--red:#c73d49;--dark:#19232a}
@@ -568,6 +568,10 @@ html.game-screen .bot-name-modal{width:min(360px,100%);max-height:90dvh;overflow
 const MQTT_BROKERS = ['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt'];
 const MQTT_PREFIX = 'shayeb-corners/v1/rooms/';
 const MQTT_GONE = 'shayeb-corners/v1/gone';
+const TABLES = [1,2,3,4,5,6];
+const tableCode = n => 'TABLE-' + n;
+const tableNum = code => { const m = /TABLE-(\d+)/.exec(code || ''); return m ? Number(m[1]) : 0; };
+const INVITES_TOPIC = 'shayeb-corners/v1/invites';
 const UID_KEY = 'shayeb_uid_v1';
 function myUid(){let u=localStorage.getItem(UID_KEY);if(!u){u='p-'+Math.random().toString(36).slice(2,10)+Date.now().toString(36);localStorage.setItem(UID_KEY,u);}return u;}
 const $ = s => document.querySelector(s);
@@ -591,6 +595,7 @@ function cleanBotName(value,i){return String(value??'').trim().slice(0,24)||defa
 function loadBotNames(){try{const names=JSON.parse(localStorage.getItem(BOT_NAMES_KEY)||'[]');return Array.from({length:3},(_,i)=>cleanBotName(names?.[i],i));}catch{return Array.from({length:3},(_,i)=>defaultBotName(i));}}
 function saveBotNames(){localStorage.setItem(BOT_NAMES_KEY,JSON.stringify(model.botNames));}
 let model={botNames:loadBotNames(),mode:'home',screen:'home',game:null,roomCode:'',uid:null,name:localStorage.getItem('shayeb-name')||'',bots:2,localPlayers:2,selected:null,hint:false,cover:false,dialog:null,notice:'',connected:false,busy:false,botSpeed:['slow','normal','fast'].includes(localStorage.getItem(BOT_SPEED_KEY))?localStorage.getItem(BOT_SPEED_KEY):'slow',botStep:null,inspectPile:null,gameMenuOpen:false,undoStack:[],actionBusy:false,botLevel:['easy','normal','pro'].includes(localStorage.getItem(BOT_LEVEL_KEY))?localStorage.getItem(BOT_LEVEL_KEY):'normal',soundOn:localStorage.getItem(SOUND_KEY)!=='off',matchRounds:safeRounds(localStorage.getItem(ROUNDS_KEY)),tableView:localStorage.getItem(TABLE_VIEW_KEY)==='xl'?'xl':'standard'};
+model.tables={};model.lastInvite=null;
 let cloud=null,unsubscribe=null,botBusy=false,toastTimeout=null,botGeneration=0;
 function escapeHTML(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 const rank=c=>Number(c.slice(0,-1));
@@ -607,10 +612,10 @@ function createDeck(){let deck=[];for(const s of 'HDCS')for(let n=1;n<=13;n++)de
 function canBuild(card,onto){return rank(card)===rank(onto)-1 && isRed(card)!==isRed(onto);}
 function canPlace(card,pile,i){return pile.length ? canBuild(card,pile[pile.length-1]) : (!isCorner(i)||rank(card)===13);}
 function canMove(piles,from,to){if(from===to||!piles[from].length)return false;return canPlace(piles[from][0],piles[to],to);}
-function hydrateGame(raw){if(!raw)return raw;const s=copyObj(raw);s.players=(s.players||[]).filter(Boolean).map(p=>({...p,hand:p.hand||[],score:p.score||0}));s.members=s.members||Object.fromEntries(s.players.map(p=>[p.id,true]));s.stock=s.stock||[];s.piles=Array.from({length:8},(_,i)=>s.piles?.[i]||[]);s.log=s.log||[];s.turn=s.turn||0;s.movesThisTurn=s.movesThisTurn||0;s.passes=s.passes||0;s.maxRounds=Math.max(safeRounds(s.maxRounds),s.round||0);s.matchWinners=s.matchWinners||[];return s;}
+function hydrateGame(raw){if(!raw)return raw;const s=copyObj(raw);s.players=(s.players||[]).filter(Boolean).map(p=>({...p,hand:p.hand||[],score:p.score||0}));s.members=s.members||Object.fromEntries(s.players.map(p=>[p.id,true]));s.stock=s.stock||[];s.piles=Array.from({length:8},(_,i)=>s.piles?.[i]||[]);s.log=s.log||[];s.turn=s.turn||0;s.movesThisTurn=s.movesThisTurn||0;s.passes=s.passes||0;s.maxRounds=Math.max(safeRounds(s.maxRounds),s.round||0);s.matchWinners=s.matchWinners||[];s.waitlist=s.waitlist||[];return s;}
 function addLog(s,line){s.log=[line,...(s.log||[])].slice(0,7);}
 function baseGame(players,host){return {version:0,phase:'lobby',host,members:Object.fromEntries(players.map(p=>[p.id,true])),players:players.map(p=>({id:p.id,name:p.name,hand:[],score:p.score||0})),turn:0,turnDrawn:false,movesThisTurn:0,passes:0,stock:[],piles:Array.from({length:8},()=>[]),round:0,maxRounds:safeRounds(model.matchRounds),matchWinners:[],winner:null,log:[]};}
-function dealRound(s){if((s.round||0)>=safeRounds(s.maxRounds))return s;s.phase='playing';s.round=(s.round||0)+1;s.winner=null;s.turn=0;s.turnDrawn=false;s.movesThisTurn=0;s.passes=0;s.piles=Array.from({length:8},()=>[]);s.stock=createDeck();s.players.forEach(p=>{p.hand=[];for(let n=0;n<7;n++)p.hand.push(s.stock.pop());});for(let side of SIDES){let next=s.stock.pop();while(next&&rank(next)===13&&CORNERS.some(i=>s.piles[i].length===0)){s.piles[CORNERS.find(i=>s.piles[i].length===0)].push(next);next=s.stock.pop();}if(next)s.piles[side].push(next);}s.log=[];addLog(s,'بدأت الجولة '+s.round+' — أول دور: '+s.players[0].name);s.version++;return s;}
+function dealRound(s){if((s.round||0)>=safeRounds(s.maxRounds))return s;if(s.waitlist?.length&&s.players.length<4){const joining=s.waitlist.splice(0,4-s.players.length);joining.forEach(w=>{s.players.push({id:w.id,name:w.name,hand:[],score:0});s.members[w.id]=true;});}s.phase='playing';s.round=(s.round||0)+1;s.winner=null;s.turn=0;s.turnDrawn=false;s.movesThisTurn=0;s.passes=0;s.piles=Array.from({length:8},()=>[]);s.stock=createDeck();s.players.forEach(p=>{p.hand=[];for(let n=0;n<7;n++)p.hand.push(s.stock.pop());});for(let side of SIDES){let next=s.stock.pop();while(next&&rank(next)===13&&CORNERS.some(i=>s.piles[i].length===0)){s.piles[CORNERS.find(i=>s.piles[i].length===0)].push(next);next=s.stock.pop();}if(next)s.piles[side].push(next);}s.log=[];addLog(s,'بدأت الجولة '+s.round+' — أول دور: '+s.players[0].name);s.version++;return s;}
 function finishRound(s,winnerId,note){s.winner=winnerId;s.players.forEach(p=>{if(p.id!==winnerId)p.score+=handPoints(p);});const final=(s.round>=safeRounds(s.maxRounds));s.phase=final?'matchFinished':'finished';if(final){const min=Math.min(...s.players.map(p=>p.score));s.matchWinners=s.players.filter(p=>p.score===min).map(p=>p.id);addLog(s,'انتهت المباراة المحددة بـ '+s.maxRounds+' جولات');}addLog(s,note);}
 function applyAction(original,action,uid){
  if(!original||original.phase!=='playing')return {error:'الجولة غير جارية'};
@@ -844,15 +849,32 @@ const CARD_ART = {"1H":"https://upload.wikimedia.org/wikipedia/commons/thumb/d/d
 function cardHTML(code,kind='hand'){const red=isRed(code);return `<div class="card ${red?'red':'black'} ${kind==='pile'?'compact':''}" data-kind="${kind}" data-code="${code}" aria-label="${pretty(code)}">${cardSVG(code)}<img class="real-face" loading="lazy" decoding="async" draggable="false" src="${CARD_ART[code]}" alt="" onload="this.classList.add('loaded')" onerror="this.remove()"></div>`;}
 function button(label,act,cls='',disabled=false,extras=''){return `<button class="btn ${cls}" data-action="${act}" ${disabled?'disabled':''} ${extras}>${label}</button>`;}
 function header(){return `<header class="header"><div class="brand"><div class="brand-logo">K</div><span>الشايب بالركن</span></div><div class="header-actions">${model.screen==='game'||model.screen==='room'?button('⌂ الرئيسية','home','sm'):''}${button('؟ القواعد','rules','sm')}${button('⚙ المزامنة','settings','sm')}</div></header>`;}
-function homeHTML(){return `<section class="hero"><div class="hero-cards">${['13S','12H','11C','10D'].map(cardHTML).join('')}</div><h1>الشايب بالركن</h1><p>اللعبة القديمة على طاولة خضراء جديدة. ضع الشايب في الزاوية، رتّب الأوراق بالتناوب، وتخلّص من أوراقك قبل الجميع.</p></section><div class="modes"><button class="mode" data-action="solo-form"><span class="mode-icon">♟</span><span class="mode-title">فردي ضد الكمبيوتر</span><span class="mode-desc">العب فورًا دون إنترنت ضد ١ إلى ٣ منافسين افتراضيين</span></button><button class="mode" data-action="local-form"><span class="mode-icon">♣</span><span class="mode-title">جماعي على جهاز واحد</span><span class="mode-desc">من لاعبين إلى أربعة؛ تمرير الجهاز مع إخفاء الأوراق بين الأدوار</span></button><button class="mode" data-action="online-form"><span class="mode-icon">🌐</span><span class="mode-title">جماعي عبر الإنترنت</span><span class="mode-desc">غرفة برمز خاص، ٢–٤ لاعبين، ومزامنة مباشرة بين الأجهزة</span></button></div><p class="footer">٢–٤ لاعبين · ٥٢ ورقة · ٧ أوراق لكل لاعب · تصميم متوافق مع الجوال</p>${getSavedLocalHTML()}`;}
+function homeHTML(){return `<section class="hero"><div class="hero-cards">${['13S','12H','11C','10D'].map(cardHTML).join('')}</div><h1>الشايب بالركن</h1><p>اللعبة القديمة على طاولة خضراء جديدة. ضع الشايب في الزاوية، رتّب الأوراق بالتناوب، وتخلّص من أوراقك قبل الجميع.</p></section><div class="modes"><button class="mode" data-action="solo-form"><span class="mode-icon">♟</span><span class="mode-title">فردي ضد الكمبيوتر</span><span class="mode-desc">العب فورًا دون إنترنت ضد ١ إلى ٣ منافسين افتراضيين</span></button><button class="mode" data-action="local-form"><span class="mode-icon">♣</span><span class="mode-title">جماعي على جهاز واحد</span><span class="mode-desc">من لاعبين إلى أربعة؛ تمرير الجهاز مع إخفاء الأوراق بين الأدوار</span></button><button class="mode" data-action="online-form"><span class="mode-icon">🌐</span><span class="mode-title">طاولات مفتوحة</span><span class="mode-desc">ادخل أي طاولة فيها مكان فارغ والعب مع الموجودين — بلا غرف ولا رموز</span></button></div><p class="footer">٢–٤ لاعبين · ٥٢ ورقة · ٧ أوراق لكل لاعب · تصميم متوافق مع الجوال</p>${getSavedLocalHTML()}`;}
 function getSavedLocalHTML(){try{const saved=JSON.parse(localStorage.getItem(LOCAL_KEY));if(saved?.game)return `<div style="text-align:center;margin:12px">${button('↶ متابعة اللعبة المحفوظة','resume','good')}</div>`;}catch{}return '';}
 function roundSettingsHTML(){return `<div class="field"><label>عدد جولات المباراة (تنتهي تلقائيًا)</label><div class="options round-options">${[1,3,5,7,10].map(n=>`<button type="button" class="pill ${model.matchRounds===n?'active':''}" data-action="choose-rounds" data-n="${n}">${n} ${n===1?'جولة':'جولات'}</button>`).join('')}<label class="round-custom" for="matchRoundsInput">مخصص <input id="matchRoundsInput" type="number" min="1" max="30" step="1" value="${model.matchRounds}" inputmode="numeric" aria-label="عدد الجولات المخصص"></label></div><p class="helper">بعد آخر جولة يظهر الترتيب النهائي بحسب أقل مجموع نقاط. عند التعادل يُعلَن الفائزان معًا.</p></div>`;}
 function botNameFields(names){return '<div class="bot-name-fields">'+names.map((name,i)=>'<div class="field"><label for="botName'+i+'">اسم المنافس '+(i+1)+'</label><input id="botName'+i+'" data-bot-name="'+i+'" maxlength="24" value="'+escapeHTML(name)+'" placeholder="'+escapeHTML(defaultBotName(i))+'"></div>').join('')+'</div>';}
 function botNamesDialog(){const bots=model.game.players.filter(p=>p.id.startsWith('bot'));return '<div class="overlay bot-name-overlay"><div class="modal bot-name-modal" role="dialog" aria-modal="true" aria-label="تعديل أسماء الكمبيوتر"><h2>تعديل أسماء المنافسين</h2>'+botNameFields(bots.map(p=>p.name))+'<div class="panel-actions">'+button('حفظ الأسماء','save-bot-names','primary')+button('إلغاء','close-dialog')+'</div></div></div>';}
 function soloForm(){return `<div class="panel"><h2>♟ العب ضد الكمبيوتر</h2><p>أنت تلعب أولًا. يبدأ كل دور بسحب ورقة، ثم يمكنك إنزال أي عدد من الأوراق المناسبة.</p><div class="field"><label for="playerName">اسمك</label><input id="playerName" maxlength="24" placeholder="اللاعب الأول" value="${escapeHTML(model.name)}"></div><div class="field"><label>عدد المنافسين</label><div class="options">${[1,2,3].map(n=>`<button class="pill ${model.bots===n?'active':''}" data-action="choose-bots" data-n="${n}">${n} ${n===1?'كمبيوتر':'كمبيوتر'}</button>`).join('')}</div></div><div class="field"><label>أسماء المنافسين (اختياري)</label>${botNameFields(model.botNames.slice(0,model.bots))}</div>${roundSettingsHTML()}<div class="field"><label>ذكاء الكمبيوتر</label>${botLevelOptions()}<p class="helper">سهل: قرارات بسيطة · متوسط: ترتيب الأولويات · محترف: يبحث عن أفضل تسلسل متاح دون رؤية أوراقك.</p></div><div class="field"><label>التحكم في سرعة لعب الكمبيوتر</label>${botSpeedOptions()}<p class="helper">تتحرك الورقة أمامك وتُضاء الخانة التي وصلَت إليها؛ الوضع البطيء محدد افتراضيًا.</p></div><div class="panel-actions">${button('ابدأ اللعب','start-solo','primary')}${button('رجوع','home')}</div></div>`;}
 function localForm(){return `<div class="panel"><h2>♣ جماعي على جهاز واحد</h2><p>بعد انتهاء كل دور ستُحجب الأوراق تلقائيًا لتسليم الجهاز للاعب التالي.</p><div class="field"><label>عدد اللاعبين</label><div class="options">${[2,3,4].map(n=>`<button class="pill ${model.localPlayers===n?'active':''}" data-action="choose-local" data-n="${n}">${n} لاعبين</button>`).join('')}</div></div>${roundSettingsHTML()}${Array.from({length:model.localPlayers},(_,i)=>`<div class="field"><label>اسم اللاعب ${i+1}</label><input id="localName${i}" maxlength="24" value="${i===0?escapeHTML(model.name):'اللاعب '+(i+1)}"></div>`).join('')}<div class="panel-actions">${button('ابدأ اللعب','start-local','primary')}${button('رجوع','home')}</div></div>`;}
-function onlineForm(){const urlCode=new URLSearchParams(location.search).get('room')||'';return `<div class="panel"><h2>🌐 غرفة لعب متزامنة</h2><p>لعب مباشر بين ٢–٤ لاعبين، كل لاعب من هاتفه. تُحدّث الطاولة تلقائيًا عند أي حركة.</p>${cloud?'<div class="message success">● خدمة المزامنة متصلة</div>':`<div class="message">جارِ الاتصال بخدمة المزامنة... لحظة واحدة وستُفعَّل الأزرار.</div>`}<div class="field"><label for="playerName">اسم اللاعب</label><input id="playerName" maxlength="24" placeholder="اسمك" value="${escapeHTML(model.name)}"></div>${roundSettingsHTML()}<div class="panel-actions">${button('إنشاء غرفة جديدة','create-room','primary',!cloud)} </div><div style="margin:18px 0;border-top:1px solid #ffffff36"></div><div class="field"><label for="joinCode">رمز غرفة أحد الأصدقاء</label><input id="joinCode" dir="ltr" style="text-align:center;letter-spacing:3px;text-transform:uppercase" maxlength="10" placeholder="مثال: Q7X2P9M4" value="${escapeHTML(urlCode)}"></div><div class="panel-actions">${button('انضم إلى الغرفة','join-room','good',!cloud)}${button('رجوع','home')}</div><p class="helper">تحتاج كل الأجهزة إلى فتح رابط اللعبة نفسه. رمز الغرفة يدخله المشاركون عند الانضمام.</p></div>`;}
-function roomHTML(){const s=model.game;if(!s)return '<div class="panel">جارِ الاتصال بالغرفة...</div>';if(['playing','finished','matchFinished'].includes(s.phase)){model.screen='game';return gameHTML();}const host=s.host===model.uid;return `<div class="panel"><h2>غرفة الانتظار</h2><p class="muted">أرسل رمز الغرفة لأصدقائك. تبدأ المباراة بعد دخول لاعبين على الأقل.</p><div class="room-code">${escapeHTML(model.roomCode)}</div><div class="panel-actions" style="justify-content:center">${button('نسخ الرمز','copy-code','sm')}${button('مشاركة الدعوة','share-room','sm')}</div><h3>اللاعبون (${s.players.length}/٤) · ${safeRounds(s.maxRounds)} جولات</h3><div class="players-list">${s.players.map(p=>`<div class="player-chip ${p.id===model.uid?'mine':''}"><span>♟</span><span class="player-name">${escapeHTML(p.name)}</span>${p.id===s.host?'👑':''}</div>`).join('')}</div>${host?`<p class="wait">${s.players.length<2?'بانتظار دخول لاعب آخر...':'الجميع جاهز. ابدأ عندما تريد.'}</p><div class="panel-actions">${button('ابدأ المباراة','start-room','primary',s.players.length<2)}${button('مغادرة الغرفة','leave-room','warn')}</div>`:`<p class="wait">بانتظار قائد الغرفة لبدء اللعب...</p><div class="panel-actions">${button('مغادرة الغرفة','leave-room','warn')}</div>`}</div>`;}
+function onlineForm(){
+ const typed=($('#playerName')?.value??'');
+ const inv=model.lastInvite;
+ const rows=TABLES.map(n=>{
+  const code=tableCode(n),s=model.tables[code];
+  if(!s)return `<div class="player-chip" style="justify-content:space-between;width:100%"><span>طاولة ${n} — فارغة</span>${button('اجلس هنا','sit-table','sm',!cloud,`data-n="${n}"`)}</div>`;
+  const names=s.players.map(pl=>escapeHTML(pl.name)).join('، ');
+  const full=s.players.length>=4, playing=s.phase==='playing';
+  const queued=(s.waitlist||[]).some(w=>w.id===model.uid);
+  let action;
+  if(s.players.some(pl=>pl.id===model.uid))action='<span class="online-label">أنت جالس هنا</span>';
+  else if(!playing&&!full)action=button('ادخل','sit-table','sm',!cloud,`data-n="${n}"`);
+  else if(queued)action='<span class="online-label">طلبك مسجل — تدخل مع الجولة التالية</span>';
+  else action=button('طلب انضمام للجولة التالية','queue-table','sm',!cloud,`data-n="${n}"`);
+  return `<div class="player-chip" style="justify-content:space-between;width:100%"><span>طاولة ${n} — ${playing?'مباراة جارية':'بانتظار اللاعبين'} (${s.players.length}/٤): ${names}</span>${action}</div>`;
+ }).join('');
+ return `<div class="panel"><h2>🌐 طاولات مفتوحة</h2><p>اختر طاولة وادخل مباشرة — لا غرف ولا رموز. وإن كانت المباراة جارية سجّل طلبك فتدخل مع الجولة التالية.</p>${cloud?'<div class="message success">● خدمة المزامنة متصلة</div>':`<div class="message">جارِ الاتصال بخدمة المزامنة... لحظة واحدة.</div>`}${inv&&Date.now()-inv.ts<90000?`<div class="message">📣 ${escapeHTML(inv.from)} يدعوك للعب في طاولة ${tableNum(inv.code)} ${button('اقبل الدعوة','accept-invite','sm',false,`data-n="${tableNum(inv.code)}"`)}</div>`:''}<div class="field"><label for="playerName">اسم اللاعب</label><input id="playerName" maxlength="24" placeholder="اسمك" value="${escapeHTML(typed||model.name)}"></div>${roundSettingsHTML()}<div class="players-list" style="flex-direction:column;align-items:stretch">${rows}</div><div class="panel-actions">${button('رجوع','home')}</div><p class="helper">الطاولات عامة: أي زائر للموقع يرى الجالسين وينضم إلى مكان فارغ.</p></div>`;
+}
+function roomHTML(){const s=model.game;if(!s)return '<div class="panel">جارِ الاتصال بالطاولة...</div>';if(['playing','finished','matchFinished'].includes(s.phase)){model.screen='game';return gameHTML();}const host=s.host===model.uid;return `<div class="panel"><h2>طاولة ${tableNum(model.roomCode)} — بانتظار اللاعبين</h2><p class="muted">أي زائر للموقع يرى هذه الطاولة وينضم لمكان فارغ. أو ادعُ لاعبين من الزر التالي.</p><div class="panel-actions" style="justify-content:center">${button('📣 دعوة لاعبين','invite-players','sm')}${button('مشاركة رابط الطاولة','share-room','sm')}</div><h3>اللاعبون (${s.players.length}/٤) · ${safeRounds(s.maxRounds)} جولات</h3><div class="players-list">${s.players.map(pl=>`<div class="player-chip ${pl.id===model.uid?'mine':''}"><span>♟</span><span class="player-name">${escapeHTML(pl.name)}</span>${pl.id===s.host?'👑':''}</div>`).join('')}</div>${(s.waitlist||[]).length?`<p class="wait">بانتظار الجولة التالية: ${s.waitlist.map(w=>escapeHTML(w.name)).join('، ')}</p>`:''}${host?`<p class="wait">${s.players.length<2?'بانتظار دخول لاعب آخر...':'الجميع جاهز. ابدأ عندما تريد.'}</p><div class="panel-actions">${button('ابدأ المباراة','start-room','primary',s.players.length<2)}${button('مغادرة الطاولة','leave-room','warn')}</div>`:`<p class="wait">بانتظار قائد الطاولة لبدء اللعب...</p><div class="panel-actions">${button('مغادرة الطاولة','leave-room','warn')}</div>`}</div>`;}
 function pilePreview(pile){if(!pile.length)return[];if(pile.length===1)return[{card:pile[0],note:'الورقة'}];return[{card:pile[0],note:'الأولى'},{card:pile[pile.length-1],note:'الأخيرة'}];}
 // On the small landscape board, show a readable index PLUS the authentic card art.
 // The full-size traditional cards are available through the inspect control.
@@ -938,8 +960,28 @@ function connectSync(forceIdx){return new Promise((resolve,reject)=>{
  attempt();
 });}
 async function reconnectBroker(){const next=(brokerIdx+1)%MQTT_BROKERS.length;try{mq?.end(true);}catch{}mq=null;cloud=null;model.connected=false;await connectSync(next);}
-async function connectIfReady(){try{await connectSync();render();}catch(e){model.notice='تعذر الاتصال بخدمة المزامنة: '+e.message;render();}}
-function wireMqtt(){mq.on('message',(topic,payload)=>{const text=payload.toString();if(topic===MQTT_GONE){try{onPeerGone(JSON.parse(text).uid);}catch{}return;}if(!model.roomCode)return;if(topic===topicState(model.roomCode))onRoomState(text);else if(topic===topicResp(model.roomCode,model.uid)){try{const m=JSON.parse(text);if(m.error){joiningRoom=false;notify(m.error);}}catch{}}else if(topic===topicReq(model.roomCode)&&mqHost){try{const m=JSON.parse(text);hostApply(m.op,m.uid);}catch{}}});}
+async function connectIfReady(){try{await connectSync();if(model.screen==='online-form')watchTables();render();}catch(e){model.notice='تعذر الاتصال بخدمة المزامنة: '+e.message;render();}}
+function wireMqtt(){mq.on('message',(topic,payload)=>{
+ const text=payload.toString();
+ if(topic===MQTT_GONE){try{const goneUid=JSON.parse(text).uid;for(const code of Object.keys(model.tables)){if(model.tables[code]?.host===goneUid){mq.publish(topicState(code),'',{retain:true,qos:1});delete model.tables[code];}}if(model.screen==='online-form')render();onPeerGone(goneUid);}catch{}return;}
+ if(topic===INVITES_TOPIC){try{const m2=JSON.parse(text);if(m2.uid!==model.uid&&Date.now()-m2.ts<90000){model.lastInvite=m2;if(model.screen==='online-form')render();}}catch{}return;}
+ if(topic.startsWith(MQTT_PREFIX)&&topic.endsWith('/state')){
+  const code=topic.slice(MQTT_PREFIX.length,-'/state'.length);
+  if(code!==model.roomCode){
+   if(!text)delete model.tables[code];
+   else{try{model.tables[code]=hydrateGame(JSON.parse(text));}catch{}}
+   if(model.screen==='online-form')render();
+   return;
+  }
+ }
+ if(!model.roomCode)return;
+ if(topic===topicState(model.roomCode))onRoomState(text);
+ else if(topic===topicResp(model.roomCode,model.uid)){try{const m3=JSON.parse(text);if(m3.error){joiningRoom=false;notify(m3.error);}}catch{}}
+ else if(topic===topicReq(model.roomCode)&&mqHost){try{const m4=JSON.parse(text);hostApply(m4.op,m4.uid);}catch{}}
+});}
+let watchingTables=false;
+function watchTables(){if(watchingTables||!mq)return;watchingTables=true;mq.subscribe([...TABLES.map(n=>topicState(tableCode(n))),INVITES_TOPIC],{qos:0});}
+function unwatchTables(){if(!watchingTables||!mq)return;watchingTables=false;try{mq.unsubscribe([...TABLES.map(n=>topicState(tableCode(n))),INVITES_TOPIC]);}catch{}}
 function onRoomState(text){
  if(joinWait){const jw=joinWait;joinWait=null;clearTimeout(jw.timer);if(!text)jw.fail();else{try{jw.ok(JSON.parse(text));}catch{jw.fail();}}}
  if(!text){if(model.mode==='online'&&(model.screen==='room'||model.screen==='game')){model.game=null;model.screen='online-form';notify('الغرفة غير موجودة أو أُغلقت');render();}return;}
@@ -971,11 +1013,26 @@ function hostReduce(g,op,uid){
   if(g.players.length>=4)return {error:'الغرفة ممتلئة'};
   const next=copyObj(g);next.players.push({id:uid,name:String(op.name||'لاعب').slice(0,24),hand:[],score:0});next.members[uid]=true;next.version++;return {game:next};
  }
+ if(op.kind==='queue'){
+  if(g.players.some(p=>p.id===uid)||(g.waitlist||[]).some(w=>w.id===uid))return {game:g};
+  const next=copyObj(g);next.waitlist=next.waitlist||[];next.waitlist.push({id:uid,name:String(op.name||'لاعب').slice(0,24)});next.version++;return {game:next};
+ }
  if(op.kind==='leave'){
-  if(g.phase!=='lobby')return {game:g};
-  const next=copyObj(g);next.players=next.players.filter(p=>p.id!==uid);delete next.members[uid];
+  const next=copyObj(g);
+  const idx=next.players.findIndex(p=>p.id===uid);
+  const wasCurrent=next.phase==='playing'&&nextPlayer(next)?.id===uid;
+  next.players=next.players.filter(p=>p.id!==uid);delete next.members[uid];
+  next.waitlist=(next.waitlist||[]).filter(w=>w.id!==uid);
   if(!next.players.length)return {game:null};
-  if(next.host===uid)next.host=next.players[0].id;next.version++;return {game:next};
+  if(next.host===uid)next.host=next.players[0].id;
+  if(next.phase==='playing'){
+   if(next.players.length<2){next.phase='lobby';next.players.forEach(p=>p.hand=[]);next.piles=Array.from({length:8},()=>[]);next.stock=[];next.turn=0;next.turnDrawn=false;next.movesThisTurn=0;}
+   else{
+    if(idx>=0&&idx<next.turn)next.turn--;
+    if(wasCurrent){if(next.turn>=next.players.length)next.turn=0;next.turnDrawn=false;next.movesThisTurn=0;next.passes=0;addLog(next,'غادر لاعب أثناء دوره — الدور الآن: '+nextPlayer(next).name);}
+   }
+  }
+  next.version++;return {game:next};
  }
  if(op.kind==='start'){
   if(g.host!==uid)return {error:'بداية اللعبة لقائد الغرفة فقط'};
@@ -986,7 +1043,7 @@ function hostReduce(g,op,uid){
   if(g.host!==uid)return {error:'هذا الإجراء لقائد الغرفة فقط'};
   if(!['finished','matchFinished'].includes(g.phase))return {error:'الجولة لم تنتهِ'};
   if(g.phase==='finished')return {game:dealRound(copyObj(g))};
-  const next=baseGame(g.players.map(p=>({id:p.id,name:p.name})),g.host);next.maxRounds=safeRounds(g.maxRounds);return {game:dealRound(next)};
+  const next=baseGame(g.players.map(p=>({id:p.id,name:p.name})),g.host);next.maxRounds=safeRounds(g.maxRounds);next.waitlist=g.waitlist||[];return {game:dealRound(next)};
  }
  if(op.kind==='action'){
   if(!g.players.some(p=>p.id===uid))return {error:'أنت لست في هذه الغرفة'};
@@ -1005,51 +1062,79 @@ function sendOp(op){
  else mq.publish(topicReq(model.roomCode),JSON.stringify({op,uid:model.uid}));
 }
 function subscribeRoom(code){
+ unwatchTables();
  if(unsubscribe)unsubscribe();
  model.roomCode=code;model.mode='online';model.screen='room';mqHost=false;
  mq.subscribe([topicState(code),topicResp(code,model.uid),MQTT_GONE],{qos:1});
  unsubscribe=()=>{try{mq.unsubscribe([topicState(code),topicResp(code,model.uid),topicReq(code)]);}catch{}};
  render();
 }
-async function createRoom(){
+async function sitTable(n){
  if(!cloud){try{await connectSync();}catch{return notify('تعذر الاتصال بخدمة المزامنة');}}
  const name=($('#playerName')?.value||'لاعب').trim().slice(0,24)||'لاعب';model.name=name;localStorage.setItem('shayeb-name',name);
- const code=roomID();model.game=baseGame([{id:model.uid,name}],model.uid);
- subscribeRoom(code);becomeHost();publishState(model.game);
- notify('تم إنشاء الغرفة');
-}
-async function joinRoom(){
- if(!cloud){try{await connectSync();}catch{return notify('تعذر الاتصال بخدمة المزامنة');}}
- const code=($('#joinCode')?.value||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'');
- if(code.length!==8)return notify('رمز الغرفة يتكوّن من ٨ أحرف أو أرقام');
- const name=($('#playerName')?.value||'لاعب').trim().slice(0,24)||'لاعب';model.name=name;localStorage.setItem('shayeb-name',name);
+ const code=tableCode(n);
+ const existing=model.tables[code];
+ unwatchTables();
+ if(!existing){
+  model.game=baseGame([{id:model.uid,name}],model.uid);
+  subscribeRoom(code);becomeHost();publishState(model.game);
+  notify('جلست في طاولة '+n+' — بانتظار لاعبين آخرين');
+  return;
+ }
  joiningRoom=true;subscribeRoom(code);
- let state=await new Promise(res=>{joinWait={ok:g=>res(g),fail:()=>res(null),timer:setTimeout(()=>{if(joinWait){joinWait=null;res(null);}},7000)};});
- if(!state){try{await reconnectBroker();subscribeRoom(code);state=await new Promise(res=>{joinWait={ok:g=>res(g),fail:()=>res(null),timer:setTimeout(()=>{if(joinWait){joinWait=null;res(null);}},7000)};});}catch{}}
- if(!state){joiningRoom=false;model.game=null;model.screen='online-form';render();return notify('الغرفة غير موجودة');}
- if(state.players?.some(p=>p.id===model.uid)){joiningRoom=false;model.game=hydrateGame(state);model.screen='room';render();return;}
- if(state.phase!=='lobby'){joiningRoom=false;model.screen='online-form';render();return notify('المباراة بدأت، لا يمكن الانضمام الآن');}
- if(state.players.length>=4){joiningRoom=false;model.screen='online-form';render();return notify('الغرفة ممتلئة');}
+ const state=await new Promise(res=>{joinWait={ok:g=>res(g),fail:()=>res(null),timer:setTimeout(()=>{if(joinWait){joinWait=null;res(null);}},7000)};});
+ if(!state){
+  model.game=baseGame([{id:model.uid,name}],model.uid);becomeHost();publishState(model.game);joiningRoom=false;render();
+  notify('الطاولة كانت خالية — أصبحت قائدها');
+  return;
+ }
+ if(state.players?.some(p=>p.id===model.uid)){joiningRoom=false;model.game=hydrateGame(state);model.screen=state.phase==='lobby'?'room':'game';render();return;}
+ if(state.phase!=='lobby'||state.players.length>=4){joiningRoom=false;await queueTable(n,true);model.screen='online-form';watchTables();render();return;}
  mq.publish(topicReq(code),JSON.stringify({op:{kind:'join',name},uid:model.uid}));
- setTimeout(()=>{if(joiningRoom){joiningRoom=false;notify('لم يصل تأكيد الانضمام؛ تأكد أن صفحة قائد الغرفة مفتوحة');}},7000);
+ const joined=await new Promise(res=>{let t=0;const iv=setInterval(()=>{t+=250;if(model.game?.players.some(p=>p.id===model.uid)){clearInterval(iv);res(true);}else if(t>=7000){clearInterval(iv);res(false);}},250);});
+ joiningRoom=false;
+ if(!joined){
+  const cur=model.game;
+  if(cur&&cur.phase==='lobby'){
+   const g=hydrateGame(cur);
+   if(!g.players.some(p=>p.id===model.uid))g.players.push({id:model.uid,name,hand:[],score:0});
+   g.members[model.uid]=true;g.host=model.uid;g.version++;
+   model.game=g;becomeHost();publishState(g);render();
+   notify('قائد الطاولة غير متصل — أصبحت أنت القائد');
+   return;
+  }
+  notify('لم يصل تأكيد الجلوس؛ حاول مرة أخرى');
+ }
  render();
+}
+async function queueTable(n,fromSit){
+ if(!cloud){try{await connectSync();}catch{return notify('تعذر الاتصال بخدمة المزامنة');}}
+ const name=(($('#playerName')?.value)||model.name||'لاعب').trim().slice(0,24)||'لاعب';model.name=name;localStorage.setItem('shayeb-name',name);
+ mq.publish(topicReq(tableCode(n)),JSON.stringify({op:{kind:'queue',name},uid:model.uid}));
+ notify('سُجّل طلبك لطاولة '+n+' — تدخل مع الجولة التالية');
+ if(!fromSit)render();
+}
+function invitePlayers(){
+ if(!mq||!model.roomCode)return;
+ mq.publish(INVITES_TOPIC,JSON.stringify({code:model.roomCode,from:model.name||'لاعب',uid:model.uid,ts:Date.now()}));
+ notify('أُرسلت الدعوة لكل من يتصفح الطاولات الآن');
 }
 async function onlineAction(action){if(model.busy)return;model.busy=true;try{sendOp({kind:'action',action});resetSelection();}finally{model.busy=false;}}
 async function startRoom(){sendOp({kind:'start'});}
 async function restart(){model.undoStack=[];model.actionBusy=false;cancelBotTurn();if(model.mode==='online'){sendOp({kind:'restart'});}else{const g=model.game;const next=(g.phase==='finished'&&g.round<g.maxRounds)?copyObj(g):baseGame(g.players.map(p=>({id:p.id,name:p.name})),g.host);next.maxRounds=safeRounds(g.maxRounds);model.game=dealRound(next);model.cover=false;resetSelection();saveLocal();render();scheduleBots();}}
-async function leaveRoom(){if(!mq||!model.roomCode)return goHome();try{if(model.game?.phase==='lobby')sendOp({kind:'leave'});}catch{}goHome();}
-function goHome(){mqHost=false;joiningRoom=false;model.undoStack=[];model.actionBusy=false;model.gameMenuOpen=false;model.inspectPile=null;cancelBotTurn();if(unsubscribe){unsubscribe();unsubscribe=null;}model.mode='home';model.screen='home';model.game=null;model.roomCode='';model.cover=false;resetSelection();render();}
+async function leaveRoom(){if(!mq||!model.roomCode)return goHome();try{if(model.game)sendOp({kind:'leave'});}catch{}goHome();}
+function goHome(){unwatchTables();mqHost=false;joiningRoom=false;model.undoStack=[];model.actionBusy=false;model.gameMenuOpen=false;model.inspectPile=null;cancelBotTurn();if(unsubscribe){unsubscribe();unsubscribe=null;}model.mode='home';model.screen='home';model.game=null;model.roomCode='';model.cover=false;resetSelection();render();}
 function selectedPile(i){if(!isMyTurn()||!model.game.turnDrawn)return notify('انتظر دورك واسحب ورقة أولًا');if(model.selected?.kind==='hand'){let cmd={type:'play',card:model.selected.card,to:i};model.mode==='online'?onlineAction(cmd):performLocalAction(cmd);return;}if(model.selected?.kind==='pile'){if(model.selected.index===i){resetSelection();render();return;}const cmd={type:'move',from:model.selected.index,to:i};if(!canMove(model.game.piles,cmd.from,cmd.to))return notify('المجموعة لا تناسب هذا الموضع');model.mode==='online'?onlineAction(cmd):performLocalAction(cmd);return;}if(model.game.piles[i].length){model.selected={kind:'pile',index:i};model.hint=false;render();}else notify('اختر ورقة من يدك أو مجموعة من الطاولة أولًا');}
 function selectedCard(card){if(!isMyTurn()||!model.game.turnDrawn)return notify('اسحب أولًا');if(model.selected?.kind==='hand'&&model.selected.card===card){resetSelection();}else{model.selected={kind:'hand',card};model.hint=false;}render();}
 function makeHint(){if(!isMyTurn()||!model.game.turnDrawn)return;model.hint=true;const possibilities=validPlays(model.game,myId());if(possibilities.length){const one=possibilities[0];notify('جرّب '+pretty(one.card)+' في '+(isCorner(one.to)?'أحد الأركان':'موضع مناسب'));}else{const m=validMoves(model.game,myId());notify(m.length?'يمكنك نقل مجموعة كاملة على أخرى':'لا توجد حركات واضحة؛ يمكنك إنهاء دورك');}render();}
-async function shareRoom(){const code=model.roomCode;const hostUrl=location.protocol.startsWith('http')?location.origin+location.pathname+'?room='+code:'';const msg=hostUrl?'انضم إلى لعبة الشايب بالركن\n'+hostUrl+'\nالرمز: '+code:'رمز غرفة الشايب بالركن: '+code;try{if(navigator.share)await navigator.share({title:'الشايب بالركن',text:msg});else if(navigator.clipboard){await navigator.clipboard.writeText(msg);notify('نُسخت الدعوة');}else notify(msg);}catch(e){if(e.name!=='AbortError')notify('تعذرت المشاركة');}}
+async function shareRoom(){const n=tableNum(model.roomCode);const hostUrl=location.protocol.startsWith('http')?location.origin+location.pathname+'?table='+n:'';const msg='انضم إلى طاولتي في لعبة الشايب بالركن (طاولة '+n+')'+(hostUrl?'\n'+hostUrl:'');try{if(navigator.share)await navigator.share({title:'الشايب بالركن',text:msg});else if(navigator.clipboard){await navigator.clipboard.writeText(msg);notify('نُسخ رابط الطاولة');}else notify(msg);}catch(e){if(e.name!=='AbortError')notify('تعذرت المشاركة');}}
 function safeText(v){return String(v||'').trim();}
 appRoot.addEventListener('click',async evt=>{const b=evt.target.closest('[data-action]');if(!b)return;const act=b.dataset.action;
  if((model.actionBusy||model.dialog==='bot-names')&&['hand','pile','draw','end','undo'].includes(act))return;
  if(['draw','hand','pile','toggle-sound'].includes(act))armAudio();
  try{
  if(act==='home'){model.inspectPile=null;if(model.mode==='online'&&model.screen!=='home'){goHome();}else goHome();}
- else if(act==='solo-form'||act==='local-form'||act==='online-form'){model.screen=act;render();}
+ else if(act==='solo-form'||act==='local-form'||act==='online-form'){model.screen=act;render();if(act==='online-form')watchTables();}
  else if(act==='toggle-game-menu'){model.gameMenuOpen=!model.gameMenuOpen;render();}
  else if(act==='close-game-menu'){model.gameMenuOpen=false;render();}
  else if(act==='choose-bots'){model.bots=Number(b.dataset.n);render();}
@@ -1069,8 +1154,10 @@ appRoot.addEventListener('click',async evt=>{const b=evt.target.closest('[data-a
  else if(act==='save-bot-names'){if(model.mode!=='solo'||model.dialog!=='bot-names'||!isMyTurn()||botBusy||model.actionBusy)return;const bots=model.game.players.filter(p=>p.id.startsWith('bot'));const changes=new Map(bots.map((p,i)=>[p.id,cleanBotName($('#botName'+i)?.value,i)]));function renameIn(g){g.players.forEach(p=>{if(changes.has(p.id))p.name=changes.get(p.id);});}renameIn(model.game);model.undoStack.forEach(renameIn);bots.forEach((p,i)=>model.botNames[i]=p.name);saveBotNames();saveLocal();model.dialog=null;render();notify('تم حفظ أسماء المنافسين');}
  else if(act==='close-dialog'){model.dialog=null;render();}
  else if(act==='save-config'){model.dialog=null;notify('المزامنة تعمل تلقائيًا دون إعداد');render();}
- else if(act==='create-room')await createRoom();
- else if(act==='join-room')await joinRoom();
+ else if(act==='sit-table')await sitTable(Number(b.dataset.n));
+ else if(act==='queue-table')await queueTable(Number(b.dataset.n));
+ else if(act==='accept-invite')await sitTable(Number(b.dataset.n));
+ else if(act==='invite-players')invitePlayers();
  else if(act==='start-room')await startRoom();
  else if(act==='copy-code'){try{await navigator.clipboard.writeText(model.roomCode);notify('نُسخ الرمز: '+model.roomCode);}catch{notify('رمز الغرفة: '+model.roomCode);}}
  else if(act==='share-room')await shareRoom();
@@ -1188,6 +1275,7 @@ appRoot.addEventListener('pointerup',e=>{
 appRoot.addEventListener('pointercancel',()=>{gesture=null;dragClean();});
 
 // Online rooms sync automatically over MQTT; no configuration is needed.
+if(new URLSearchParams(location.search).get('table'))model.screen='online-form';
 render();connectIfReady();
 
 </script>
