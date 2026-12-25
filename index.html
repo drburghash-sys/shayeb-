@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <meta name="theme-color" content="#0c4038" />
-<title>الشايب بالركن | نسخة الجولات المحددة 2.4</title>
+<title>الشايب بالركن | نسخة الجولات المحددة 2.5</title>
 <style>
 
 :root{--bg:#071e1b;--felt:#0f5143;--felt2:#0a3d35;--cream:#f8f3e7;--gold:#e9c16c;--muted:#b4d5ca;--line:#ffffff24;--red:#c73d49;--dark:#19232a}
@@ -672,8 +672,8 @@ function playSound(type){
  }catch{}
 }
 function botLevelOptions(){return `<div class="bot-level" role="group" aria-label="مستوى الكمبيوتر">${[['easy','سهل'],['normal','متوسط'],['pro','محترف']].map(([k,label])=>`<button type="button" data-action="bot-level" data-level="${k}" class="level-option ${model.botLevel===k?'selected':''}" aria-pressed="${model.botLevel===k}">${label}</button>`).join('')}</div>`;}
-function canUndo(){return model.mode==='solo'&&model.game?.phase==='playing'&&isMyTurn()&&model.game.turnDrawn&&model.undoStack.length>0&&!model.actionBusy;}
-function undoLastMove(){if(!canUndo())return notify('التراجع متاح قبل إنهاء دورك فقط');model.game=model.undoStack.pop();model.botStep=null;resetSelection();saveLocal();render();playSound('undo');notify('تم التراجع عن آخر نقلة');}
+function canUndo(){if(model.game?.phase!=='playing'||!isMyTurn()||model.actionBusy)return false;if(model.mode==='solo')return model.game.turnDrawn&&model.undoStack.length>0;if(model.mode==='online')return (model.game.undoDepth||0)>0;return false;}
+function undoLastMove(){if(model.mode==='online'){if(!canUndo())return notify('التراجع متاح قبل إنهاء دورك فقط');sendOp({kind:'undo'});resetSelection();playSound('undo');return;}if(!canUndo())return notify('التراجع متاح قبل إنهاء دورك فقط');model.game=model.undoStack.pop();model.botStep=null;resetSelection();saveLocal();render();playSound('undo');notify('تم التراجع عن آخر نقلة');}
 function startVisualFeedback(el){if(!el)return;el.classList.remove('just-placed');void el.offsetWidth;el.classList.add('just-placed');}
 function animateHuman(action,startPoint){
  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return Promise.resolve();
@@ -874,7 +874,7 @@ function onlineForm(){
  }).join('');
  return `<div class="panel"><h2>🌐 طاولات مفتوحة</h2><p>اختر طاولة وادخل مباشرة — لا غرف ولا رموز. وإن كانت المباراة جارية سجّل طلبك فتدخل مع الجولة التالية.</p>${cloud?'<div class="message success">● خدمة المزامنة متصلة</div>':`<div class="message">جارِ الاتصال بخدمة المزامنة... لحظة واحدة.</div>`}${inv&&Date.now()-inv.ts<90000?`<div class="message">📣 ${escapeHTML(inv.from)} يدعوك للعب في طاولة ${tableNum(inv.code)} ${button('اقبل الدعوة','accept-invite','sm',false,`data-n="${tableNum(inv.code)}"`)}</div>`:''}<div class="field"><label for="playerName">اسم اللاعب</label><input id="playerName" maxlength="24" placeholder="اسمك" value="${escapeHTML(typed||model.name)}"></div>${roundSettingsHTML()}<div class="players-list" style="flex-direction:column;align-items:stretch">${rows}</div><div class="panel-actions">${button('رجوع','home')}</div><p class="helper">الطاولات عامة: أي زائر للموقع يرى الجالسين وينضم إلى مكان فارغ.</p></div>`;
 }
-function roomHTML(){const s=model.game;if(!s)return '<div class="panel">جارِ الاتصال بالطاولة...</div>';if(['playing','finished','matchFinished'].includes(s.phase)){model.screen='game';return gameHTML();}const host=s.host===model.uid;return `<div class="panel"><h2>طاولة ${tableNum(model.roomCode)} — بانتظار اللاعبين</h2><p class="muted">أي زائر للموقع يرى هذه الطاولة وينضم لمكان فارغ. أو ادعُ لاعبين من الزر التالي.</p><div class="panel-actions" style="justify-content:center">${button('📣 دعوة لاعبين','invite-players','sm')}${button('مشاركة رابط الطاولة','share-room','sm')}</div><h3>اللاعبون (${s.players.length}/٤) · ${safeRounds(s.maxRounds)} جولات</h3><div class="players-list">${s.players.map(pl=>`<div class="player-chip ${pl.id===model.uid?'mine':''}"><span>♟</span><span class="player-name">${escapeHTML(pl.name)}</span>${pl.id===s.host?'👑':''}</div>`).join('')}</div>${(s.waitlist||[]).length?`<p class="wait">بانتظار الجولة التالية: ${s.waitlist.map(w=>escapeHTML(w.name)).join('، ')}</p>`:''}${host?`<p class="wait">${s.players.length<2?'بانتظار دخول لاعب آخر...':'الجميع جاهز. ابدأ عندما تريد.'}</p><div class="panel-actions">${button('ابدأ المباراة','start-room','primary',s.players.length<2)}${button('مغادرة الطاولة','leave-room','warn')}</div>`:`<p class="wait">بانتظار قائد الطاولة لبدء اللعب...</p><div class="panel-actions">${button('مغادرة الطاولة','leave-room','warn')}</div>`}</div>`;}
+function roomHTML(){const s=model.game;if(!s)return '<div class="panel">جارِ الاتصال بالطاولة...</div>';if(['playing','finished','matchFinished'].includes(s.phase)){model.screen='game';return gameHTML();}const host=s.host===model.uid;return `<div class="panel"><h2>طاولة ${tableNum(model.roomCode)} — بانتظار اللاعبين</h2><p class="muted">أي زائر للموقع يرى هذه الطاولة وينضم لمكان فارغ. أو ادعُ لاعبين من الزر التالي.</p><div class="panel-actions" style="justify-content:center">${button('📣 دعوة لاعبين','invite-players','sm')}${button('مشاركة رابط الطاولة','share-room','sm')}</div><h3>اللاعبون (${s.players.length}/٤) · ${safeRounds(s.maxRounds)} جولات</h3><div class="players-list">${s.players.map(pl=>`<div class="player-chip ${pl.id===model.uid?'mine':''}"><span>♟</span><span class="player-name">${escapeHTML(pl.name)}</span>${pl.id===s.host?'👑':''}</div>`).join('')}</div>${(s.waitlist||[]).length?`<p class="wait">بانتظار الجولة التالية: ${s.waitlist.map(w=>escapeHTML(w.name)).join('، ')}</p>`:''}${host?`<p class="wait">${s.players.length<2?'بانتظار دخول لاعب آخر...':'الجميع جاهز. ابدأ عندما تريد.'}</p><div class="panel-actions">${button('ابدأ المباراة','start-room','primary',s.players.length<2)}${button('مغادرة الطاولة','leave-room','warn')}${button('إغلاق الطاولة','close-table','warn')}</div>`:`<p class="wait">بانتظار قائد الطاولة لبدء اللعب...</p><div class="panel-actions">${button('مغادرة الطاولة','leave-room','warn')}</div>`}</div>`;}
 function pilePreview(pile){if(!pile.length)return[];if(pile.length===1)return[{card:pile[0],note:'الورقة'}];return[{card:pile[0],note:'الأولى'},{card:pile[pile.length-1],note:'الأخيرة'}];}
 // On the small landscape board, show a readable index PLUS the authentic card art.
 // The full-size traditional cards are available through the inspect control.
@@ -906,19 +906,20 @@ function gameHTML(){
  const guests=guestPlayers.map((p,idx)=>`<div data-player-id="${escapeHTML(p.id)}" class="play-seat ${positions[idx]||'top'} ${p.id===current.id?'active':''}" title="${escapeHTML(statsTitle(p))}" aria-label="${escapeHTML(statsTitle(p))}">${seatStats(p)}<span class="seat-name">${escapeHTML(p.name)}</span></div>`).join('');
  const cards=`<div class="hand" style="--hand-n:${Math.max(hands.length,1)}">${hands.map((c,i)=>`<button type="button" class="hand-card ${model.selected?.kind==='hand'&&model.selected.card===c?'sel':''} ${model.hint&&validPlays(s,myId()).some(x=>x.card===c)?'hint':''}" style="--hand-frac:${hands.length===1?0.5:(i/(hands.length-1)).toFixed(4)};--hand-tilt:${(hands.length===1?0:(i/(hands.length-1)-.5)*8).toFixed(2)}deg;--hand-z:${i+1}" data-action="hand" data-card="${c}" ${!turn||!drawn||s.phase!=='playing'?'disabled':''} title="${pretty(c)}">${cardHTML(c)}</button>`).join('')}</div>`;
  const board=[0,1,2,3,'deck',4,5,6,7].map(i=>i==='deck'?`<div class="center-deck"><button type="button" class="deck-btn" data-action="draw" ${!turn||drawn||s.phase!=='playing'?'disabled':''} title="اسحب ورقة من الوسط"><div class="card back"></div><span class="deck-n">${s.stock.length}</span></button><small>${awaiting?'اضغط للسحب':'السحب'}</small></div>`:pileHTML(s.piles[i],i)).join('');
- const end=turn&&s.phase==='playing'?`<button type="button" class="play-mini primary" data-action="end" ${!drawn?'disabled':''}>إنهاء الدور</button>${model.selected?`<button type="button" class="play-mini" data-action="clear">إلغاء</button>`:''}${model.mode==='solo'&&canUndo()?`<button type="button" class="play-mini undo-short" data-action="undo" title="التراجع عن آخر نقلة">↶</button>`:''}`:`<span class="hint-text">${s.phase==='matchFinished'?'انتهت المباراة':s.phase==='finished'?'انتهت الجولة':'انتظر دورك'}</span>`;
+ const end=turn&&s.phase==='playing'?`<button type="button" class="play-mini primary" data-action="end" ${!drawn?'disabled':''}>إنهاء الدور</button>${model.selected?`<button type="button" class="play-mini" data-action="clear">إلغاء</button>`:''}${canUndo()?`<button type="button" class="play-mini undo-short" data-action="undo" title="التراجع عن آخر نقلة">↶</button>`:''}`:`<span class="hint-text">${s.phase==='matchFinished'?'انتهت المباراة':s.phase==='finished'?'انتهت الجولة':'انتظر دورك'}</span>`;
  const winner=['finished','matchFinished'].includes(s.phase)?`<div class="game-winner-overlay" role="dialog" aria-modal="true" aria-label="نتائج الجولة"><div class="game-winner-card"><h2>${escapeHTML(resultHeader(s))}</h2><p class="winner-subtitle">${escapeHTML(resultSubline(s))}</p><div class="results-scroll">${scoreHTML(s)}</div><div class="winner-actions">${model.mode!=='online'||s.host===model.uid?button(s.phase==='matchFinished'?'🏁 مباراة جديدة':'↻ الجولة التالية','restart','primary'):'<p class="winner-wait">بانتظار قائد الغرفة لبدء الجولة التالية</p>'}</div></div></div>`:'';
  const bottomInstruction=model.botStep?escapeHTML(model.botStep.label):model.selected?.kind==='hand'?'اختر خانة على الطاولة':model.selected?.kind==='pile'?'اختر السلسلة الوجهة':status;
  const gameMenu=model.gameMenuOpen?`<div class="game-menu-panel" role="menu" aria-label="قائمة اللعبة">
     <div class="game-menu-heading"><strong>خيارات اللعب</strong><button type="button" class="game-menu-close" data-action="close-game-menu" aria-label="إغلاق القائمة">✕</button></div>
     ${model.mode==='solo'?`<div class="game-menu-field"><span>ذكاء الكمبيوتر</span>${botLevelOptions()}</div><div class="game-menu-field"><span>سرعة الكمبيوتر</span>${botSpeedOptions()}</div><button type="button" class="game-menu-choice" data-action="rename-bots" ${!turn||botBusy||model.actionBusy?'disabled':''}>✎ تغيير أسماء الكمبيوتر</button>`:''}
     <button type="button" class="game-menu-choice" data-action="toggle-sound" aria-pressed="${model.soundOn}">${model.soundOn?'🔊 الصوت: مفعّل':'🔇 الصوت: صامت'}</button>
-    ${model.mode==='solo'?`<button type="button" class="game-menu-choice" data-action="undo" ${!canUndo()?'disabled':''}>↶ تراجع عن آخر نقلة</button>`:''}
+    ${model.mode!=='local'?`<button type="button" class="game-menu-choice" data-action="undo" ${!canUndo()?'disabled':''}>↶ تراجع عن آخر نقلة</button>`:''}
     <div class="game-menu-field">ورق: العدد المتبقي · ن: نقاط أوراقك فقط، وتظهر نقاط الجميع عند نهاية الجولة · م: مجموع الجولات المنتهية</div><div class="game-menu-field">اضغط مطولًا لتكبير الورقة. يمكنك السحب إلى خانة مضيئة أو الضغط على الورقة ثم الخانة.</div>
     <button type="button" class="game-menu-choice" data-action="hint" ${!turn||!drawn?'disabled':''}>💡 تلميح للحركة</button>
     <button type="button" class="game-menu-choice" data-action="rules">؟ قواعد اللعبة</button>
     <button type="button" class="game-menu-choice" data-action="restart">↻ بدء مباراة جديدة</button>
     <button type="button" class="game-menu-choice" data-action="settings">☁ إعداد المزامنة</button>
+    ${model.mode==='online'?`<button type="button" class="game-menu-choice" data-action="leave-room">🚪 مغادرة الطاولة</button>${s.host===model.uid?`<button type="button" class="game-menu-choice" data-action="close-table">⛔ إغلاق الطاولة على الجميع</button>`:''}`:''}
     <button type="button" class="game-menu-choice" data-action="home">⌂ الرئيسية</button>
     </div>`:'';
  return `<div class="play-shell" aria-label="طاولة الشايب بالركن">
@@ -934,7 +935,7 @@ function gameHTML(){
 }
 
 function coverHTML(){if(!model.cover||model.game?.phase!=='playing')return '';return `<div class="cover"><div class="cover-inner"><div style="font-size:70px">🂠</div><h2>الجهاز عند ${escapeHTML(nextPlayer(model.game).name)}</h2><p style="line-height:1.9">سلّم الجهاز للاعب التالي، ثم اضغط الزر لكشف أوراقه. لا تُرِ الآخرين أوراقك.</p>${button('أنا جاهز — اكشف أوراقي','uncover','primary')}</div></div>`;}
-function rulesHTML(){return `<div class="overlay"><div class="modal rules"><h2>قواعد الشايب بالركن</h2><ol><li>تُستخدم <b>٥٢ ورقة</b> دون جوكر، ويوزع <b>٧ أوراق</b> على كل لاعب، وتوضع ٤ أوراق على الجهات الأربع.</li><li>قبل أن تبدأ حركات دورك، <b>اسحب ورقة واحدة</b> من الرزمة ما دامت موجودة.</li><li>رتّب الورق <b>تنازليًا مع تغيير اللون</b>: مثال: ٩ أحمر ثم ٨ أسود ثم ٧ أحمر.</li><li>الأركان الأربعة لا تبدأ إلا بورقة <b>الشايب K</b>، ثم تُستكمل بالطريقة نفسها.</li><li>إذا أصبح أحد المواضع الجانبية فارغًا، يمكنك وضع أي ورقة فيه.</li><li>يجوز نقل <b>مجموعة أوراق كاملة</b> إلى مجموعة أخرى بشرط أن تناسب الورقة الموجودة أسفل المجموعة المنقولة أعلى المجموعة المستقبِلة.</li><li>يمكنك لعب عدة حركات، ثم إنهاء دورك. <b>أول لاعب يتخلص من أوراقه يفوز.</b></li><li>يُحسب على باقي اللاعبين <b>١٠ نقاط لكل شايب</b> ونقطة لكل ورقة أخرى؛ الأقل أفضل.</li></ol><p class="helper">هناك نسخ شعبية تختلف في وقت السحب وحساب النقاط؛ اعتمدنا القواعد الشائعة. عندما تنفد الرزمة ويتعذر على الجميع اللعب تفوز أقل يد من حيث النقاط.</p>${button('فهمت','close-dialog','primary')}</div></div>`;}
+function rulesHTML(){return `<div class="overlay"><div class="modal rules"><h2>قواعد الشايب بالركن</h2><ol><li>تُستخدم <b>٥٢ ورقة</b> دون جوكر، ويوزع <b>٧ أوراق</b> على كل لاعب، وتوضع ٤ أوراق على الجهات الأربع.</li><li>قبل أن تبدأ حركات دورك، <b>اسحب ورقة واحدة</b> من الرزمة ما دامت موجودة.</li><li>رتّب الورق <b>تنازليًا مع تغيير اللون</b>: مثال: ٩ أحمر ثم ٨ أسود ثم ٧ أحمر.</li><li>الأركان الأربعة لا تبدأ إلا بورقة <b>الشايب K</b>، ثم تُستكمل بالطريقة نفسها.</li><li>إذا أصبح أحد المواضع الجانبية فارغًا، يمكنك وضع أي ورقة فيه.</li><li>يجوز نقل <b>مجموعة أوراق كاملة</b> إلى مجموعة أخرى بشرط أن تناسب الورقة الموجودة أسفل المجموعة المنقولة أعلى المجموعة المستقبِلة.</li><li>يمكنك لعب عدة حركات، ثم إنهاء دورك. <b>أول لاعب يتخلص من أوراقه يفوز.</b></li><li>يُحسب على باقي اللاعبين <b>١٠ نقاط لكل شايب</b> ونقطة لكل ورقة أخرى؛ الأقل أفضل.</li><li>يمكنك التراجع عن أي حركة قبل إنهاء دورك، وعند تسليم الدور يصل تنبيه للاعب التالي. قائد الطاولة يستطيع إغلاقها على الجميع، وأي لاعب يستطيع مغادرتها في أي وقت.</li></ol><p class="helper">هناك نسخ شعبية تختلف في وقت السحب وحساب النقاط؛ اعتمدنا القواعد الشائعة. عندما تنفد الرزمة ويتعذر على الجميع اللعب تفوز أقل يد من حيث النقاط.</p>${button('فهمت','close-dialog','primary')}</div></div>`;}
 function settingsHTML(){return `<div class="overlay"><div class="modal"><h2>⚙ المزامنة</h2><p>المزامنة بين الأجهزة تعمل تلقائيًا عبر الإنترنت ولا تحتاج أي إعداد: أنشئ غرفة من جهازك وأرسل رمزها لأصدقائك لينضموا من أجهزتهم. ابقِ صفحة قائد الغرفة مفتوحة أثناء اللعب، فجهازه يحتفظ بحالة المباراة ويبثها للجميع.</p><div class="message ${cloud?'success':''}">${cloud?'● خدمة المزامنة متصلة':'جارِ الاتصال بخدمة المزامنة...'}</div><div class="panel-actions">${button('القواعد','rules','sm')}${model.screen==='game'?button('إعادة الجولة','restart','sm'):''}${button('إغلاق','close-dialog')}</div>${model.notice?`<div class="message error">${escapeHTML(model.notice)}</div>`:''}</div></div>`;}
 function render(){document.documentElement.classList.toggle('table-xl',model.tableView==='xl');document.documentElement.classList.toggle('game-screen',model.screen==='game');let body;if(model.screen==='home')body=homeHTML();else if(model.screen==='solo-form')body=soloForm();else if(model.screen==='local-form')body=localForm();else if(model.screen==='online-form')body=onlineForm();else if(model.screen==='room')body=roomHTML();else body=gameHTML();appRoot.innerHTML=(model.screen==='game'?'':header())+body+((model.dialog==='rules')?rulesHTML():(model.dialog==='settings')?settingsHTML():(model.dialog==='bot-names')?botNamesDialog():'')+pileInspectorHTML()+coverHTML();}
 function startLocal(mode){model.undoStack=[];model.actionBusy=false;model.gameMenuOpen=false;model.inspectPile=null;cancelBotTurn();const humanName=($('#playerName')?.value||model.name||'أنت').trim().slice(0,24);model.name=humanName;localStorage.setItem('shayeb-name',humanName);let players=[];if(mode==='solo'){model.botNames=model.botNames.map((name,i)=>cleanBotName($('#botName'+i)?.value??name,i));saveBotNames();players=[{id:'human',name:humanName},...Array.from({length:model.bots},(_,i)=>({id:'bot'+(i+1),name:cleanBotName(model.botNames[i],i)}))];}else{players=Array.from({length:model.localPlayers},(_,i)=>({id:'local'+i,name:($('#localName'+i)?.value||'اللاعب '+(i+1)).trim().slice(0,24)}));}model.mode=mode;model.screen='game';model.game=dealRound(baseGame(players,players[0].id));model.cover=false;resetSelection();saveLocal();render();scheduleBots();}
@@ -986,11 +987,23 @@ function onRoomState(text){
  if(joinWait){const jw=joinWait;joinWait=null;clearTimeout(jw.timer);if(!text)jw.fail();else{try{jw.ok(JSON.parse(text));}catch{jw.fail();}}}
  if(!text){if(model.mode==='online'&&(model.screen==='room'||model.screen==='game')){model.game=null;model.screen='online-form';notify('الغرفة غير موجودة أو أُغلقت');render();}return;}
  let raw;try{raw=JSON.parse(text);}catch{return;}
+ const prevTurn=model._turnId,prevPhase=model._phase;
  model.game=hydrateGame(raw);
+ if(model.game.phase==='closed'){model._turnId=null;model._phase=null;notify('أغلق قائد الطاولة هذه الطاولة');goHome();return;}
  if(model.game.host===model.uid&&!mqHost)becomeHost();
  model.screen=model.game.phase==='lobby'?'room':'game';
  if(model.game.players.some(p=>p.id===model.uid))joiningRoom=false;
  else if(!joiningRoom)model.screen='online-form';
+ if(model.game.phase==='playing'){
+  const cur=nextPlayer(model.game);
+  if(prevPhase==='playing'&&prevTurn&&cur&&cur.id!==prevTurn&&model.game.players.some(p=>p.id===model.uid)){
+   const from=model.game.players.find(p=>p.id===prevTurn);
+   if(cur.id===model.uid){notify('🔔 انتهى دور '+(from?.name||'اللاعب')+' — جاء دورك!');try{navigator.vibrate?.([120,60,120]);}catch{}playSound('win');}
+   else notify('انتهى دور '+(from?.name||'اللاعب')+' — الدور الآن عند '+cur.name);
+  }
+  model._turnId=cur?.id||null;
+ }else model._turnId=null;
+ model._phase=model.game.phase;
  resetSelection();render();
 }
 function becomeHost(){mqHost=true;if(mq&&model.roomCode)mq.subscribe(topicReq(model.roomCode),{qos:1});}
@@ -1005,6 +1018,7 @@ function onPeerGone(uid){
  notify('غادر قائد الغرفة؛ أصبحت أنت القائد');
 }
 function publishState(game){if(mq&&model.roomCode)mq.publish(topicState(model.roomCode),game?JSON.stringify(game):'',{retain:true,qos:1});}
+let hostUndoStack=[];
 function hostReduce(g,op,uid){
  if(!g)return {error:'الغرفة غير موجودة'};
  if(op.kind==='join'){
@@ -1045,6 +1059,18 @@ function hostReduce(g,op,uid){
   if(g.phase==='finished')return {game:dealRound(copyObj(g))};
   const next=baseGame(g.players.map(p=>({id:p.id,name:p.name})),g.host);next.maxRounds=safeRounds(g.maxRounds);next.waitlist=g.waitlist||[];return {game:dealRound(next)};
  }
+ if(op.kind==='undo'){
+  if(g.phase!=='playing')return {error:'التراجع أثناء اللعب فقط'};
+  if(nextPlayer(g)?.id!==uid)return {error:'التراجع لصاحب الدور فقط'};
+  const snap=hostUndoStack.pop();
+  if(!snap)return {error:'لا توجد حركة للتراجع عنها'};
+  const prev=JSON.parse(snap);prev.version=g.version+1;prev.undoDepth=hostUndoStack.length;addLog(prev,'تراجع لاعب عن حركة قبل تسليم الدور');
+  return {game:prev};
+ }
+ if(op.kind==='close'){
+  if(g.host!==uid)return {error:'إغلاق الطاولة لقائدها فقط'};
+  const next=copyObj(g);next.phase='closed';next.version++;return {game:next,closeTable:true};
+ }
  if(op.kind==='action'){
   if(!g.players.some(p=>p.id===uid))return {error:'أنت لست في هذه الغرفة'};
   return applyAction(g,op.action,uid);
@@ -1052,9 +1078,18 @@ function hostReduce(g,op,uid){
  return {error:'إجراء غير صالح'};
 }
 function hostApply(op,uid){
- const res=hostReduce(model.game?hydrateGame(model.game):null,op,uid);
+ const before=model.game?hydrateGame(model.game):null;
+ const curId=before&&before.phase==='playing'?nextPlayer(before)?.id:null;
+ const res=hostReduce(before,op,uid);
  if(!res||res.error){const msg=res?.error||'إجراء غير صالح';if(uid===model.uid)notify(msg);else if(mq)mq.publish(topicResp(model.roomCode,uid),JSON.stringify({error:msg}));return;}
+ if(op.kind==='action'&&res.game){
+  if(op.action?.type==='end')hostUndoStack=[];
+  else if(uid===curId&&before){hostUndoStack.push(JSON.stringify(before));if(hostUndoStack.length>60)hostUndoStack.shift();}
+ }
+ if(!['action','undo'].includes(op.kind))hostUndoStack=[];
+ if(res.game&&res.game.phase==='playing'&&op.kind!=='undo')res.game.undoDepth=hostUndoStack.length;
  publishState(res.game);
+ if(res.closeTable){const code=model.roomCode;setTimeout(()=>{try{mq?.publish(topicState(code),'',{retain:true,qos:1});}catch{}},900);}
 }
 function sendOp(op){
  if(!mq||!model.roomCode)return;
@@ -1162,6 +1197,7 @@ appRoot.addEventListener('click',async evt=>{const b=evt.target.closest('[data-a
  else if(act==='copy-code'){try{await navigator.clipboard.writeText(model.roomCode);notify('نُسخ الرمز: '+model.roomCode);}catch{notify('رمز الغرفة: '+model.roomCode);}}
  else if(act==='share-room')await shareRoom();
  else if(act==='leave-room')await leaveRoom();
+ else if(act==='close-table'){if(confirm('إغلاق الطاولة سيخرج جميع اللاعبين منها. هل أنت متأكد؟')){model.gameMenuOpen=false;sendOp({kind:'close'});}}
  else if(act==='inspect-pile'){model.inspectPile=Number(b.dataset.i);render();}
  else if(act==='close-inspect'){model.inspectPile=null;render();}
  else if(act==='use-inspect'){const i=model.inspectPile;model.inspectPile=null;if(isMyTurn()&&model.game.turnDrawn){model.selected={kind:'pile',index:i};model.hint=false;}render();}
